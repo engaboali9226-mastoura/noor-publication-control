@@ -1,0 +1,81 @@
+name: Isolated publication control verification
+on:
+  pull_request:
+    branches: [main]
+permissions: {}
+jobs:
+  isolated:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Exercise signed approval through one-use reservation
+        env:
+          GIT_ALLOW_PROTOCOL: file
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import subprocess
+          import tempfile
+
+          def cmd(*args, cwd=None, ok=True):
+              result = subprocess.run(args, cwd=cwd, capture_output=True, text=True)
+              if (result.returncode == 0) != ok:
+                  raise RuntimeError(f'unexpected exit status for {args[0]}')
+              return result.stdout.strip()
+
+          def serialized(data):
+              return json.dumps(data, sort_keys=True, separators=(',', ':')).encode()
+
+          with tempfile.TemporaryDirectory() as scratch:
+              root = Path(scratch)
+              os.umask(0o077)
+              key, pub, payload, signature = [root / name for name in ('key', 'pub', 'payload', 'signature')]
+              cmd('openssl', 'genpkey', '-algorithm', 'ED25519', '-out', str(key))
+              cmd('openssl', 'pkey', '-in', str(key), '-pubout', '-out', str(pub))
+              approval = dict(repository='fixture', operator='fixture-runner', approver='fixture-owner',
+                              ref='refs/heads/pub/000000000000', sha='0'*40, run=19, attempt=1, expires=200)
+              payload.write_bytes(serialized(approval))
+              cmd('openssl', 'pkeyutl', '-sign', '-rawin', '-inkey', str(key), '-in', str(payload), '-out', str(signature))
+              key.unlink()
+              remote, clone = root / 'ledger.git', root / 'ledger'
+              cmd('git', 'init', '--bare', str(remote))
+              cmd('git', 'clone', str(remote), str(clone))
+              for setting, value in [('user.name', 'Fixture'), ('user.email', 'fixture@example.invalid')]:
+                  cmd('git', 'config', setting, value, cwd=clone)
+              digest = hashlib.sha256(serialized(approval)).hexdigest()
+              reservation = clone / digest
+
+              def reserve(data, operator, current_time):
+                  if operator != data['operator'] or operator == data['approver'] or current_time >= data['expires']:
+                      return False
+                  if data['repository'] != 'fixture' or data['run'] != 19 or data['attempt'] != 1:
+                      return False
+                  payload.write_bytes(serialized(data))
+                  verify = subprocess.run(['openssl', 'pkeyutl', '-verify', '-rawin', '-pubin', '-inkey', str(pub),
+                                           '-in', str(payload), '-sigfile', str(signature)], capture_output=True)
+                  if verify.returncode != 0 or reservation.exists():
+                      return False
+                  reservation.write_text('reserved; outcome unknown\n', encoding='utf-8')
+                  cmd('git', 'add', reservation.name, cwd=clone)
+                  cmd('git', 'commit', '-m', 'Reserve synthetic authorization', cwd=clone)
+                  cmd('git', 'push', 'origin', 'HEAD:refs/heads/ledger', cwd=clone)
+                  return True
+
+              assert not reserve(approval, 'fixture-owner', 100)
+              assert not reserve(approval, 'fixture-runner', 200)
+              assert not reserve(approval | {'ref': 'refs/heads/main'}, 'fixture-runner', 100)
+              assert not reserve(approval | {'attempt': 2}, 'fixture-runner', 100)
+              assert not reservation.exists()
+              assert reserve(approval, 'fixture-runner', 100)
+              head = cmd('git', '--git-dir', str(remote), 'rev-parse', 'refs/heads/ledger')
+              assert not reserve(approval, 'fixture-runner', 100)
+              assert head == cmd('git', '--git-dir', str(remote), 'rev-parse', 'refs/heads/ledger')
+              assert not key.exists()
+              print('PASS: distinct roles, signed exact scope, expiry, first reservation, replay denial, local-only transport')
+          PY
