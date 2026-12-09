@@ -1,0 +1,61 @@
+name: Dispatcher identity probe
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Issue from the owner or probe from the App
+        required: true
+        type: choice
+        options: [issue, probe]
+      correlation:
+        description: Leave blank for issue mode
+        required: false
+        type: string
+permissions: {}
+run-name: Dispatcher identity ${{ inputs.mode }} ${{ inputs.correlation }}
+jobs:
+  issue:
+    if: github.ref == 'refs/heads/main' && inputs.mode == 'issue' && github.actor == 'engaboali9226-mastoura' && github.triggering_actor == github.actor
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: dispatcher-bootstrap
+    steps:
+      - name: Issue a repository-scoped installation token
+        id: dispatcher
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349
+        with:
+          app-id: ${{ vars.DISPATCHER_APP_ID }}
+          private-key: ${{ secrets.DISPATCHER_APP_PRIVATE_KEY }}
+          owner: engaboali9226-mastoura
+          repositories: noor-publication-control
+          permission-actions: write
+      - name: Dispatch only this isolated probe on main
+        env:
+          DISPATCH_TOKEN: ${{ steps.dispatcher.outputs.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          correlation="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          body=$(jq -cn --arg correlation "$correlation" '{ref:"main", inputs:{mode:"probe",correlation:$correlation}}')
+          curl --fail --silent --show-error --max-time 30 --output /dev/null \
+            --request POST --header "Authorization: Bearer $DISPATCH_TOKEN" \
+            --header 'Accept: application/vnd.github+json' --header 'Content-Type: application/json' \
+            --data "$body" \
+            'https://api.github.com/repos/engaboali9226-mastoura/noor-publication-control/actions/workflows/dispatcher-identity.yml/dispatches'
+          printf 'Dispatched isolated probe; correlation=%s\n' "$correlation"
+  probe:
+    if: github.ref == 'refs/heads/main' && inputs.mode == 'probe'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: dispatcher-approval-probe
+    steps:
+      - name: Verify the original and triggering actors after approval
+        env:
+          CORRELATION: ${{ inputs.correlation }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf 'Actor=%s Triggering actor=%s Correlation=%s\n' "$GITHUB_ACTOR" "$GITHUB_TRIGGERING_ACTOR" "$CORRELATION"
+          test "$GITHUB_ACTOR" = 'noor-workflow-dispatcher[bot]'
+          test "$GITHUB_TRIGGERING_ACTOR" = "$GITHUB_ACTOR"
+          [[ "$CORRELATION" =~ ^[0-9]+-[0-9]+$ ]]
