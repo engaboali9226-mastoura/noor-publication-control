@@ -23,7 +23,7 @@ concurrency:
 jobs:
   fixtures:
     if: github.event_name == 'pull_request'
-    runs-on: macos-15
+    runs-on: macos-15-intel
     permissions:
       issues: read
     timeout-minutes: 7
@@ -38,6 +38,34 @@ jobs:
             https://github.com/engaboali9226-mastoura/noor-publication-control.git "$GITHUB_SHA"
           git -C control -c core.hooksPath=/dev/null checkout --quiet --detach FETCH_HEAD
           test "$(git -C control rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Qualify pinned Policy-v6 publication on the new Intel runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -s)" = Darwin
+          test "$(uname -m)" = x86_64
+          source_sha=a833b333400966244f5fabe209bfc13b395aede4
+          export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=https
+          git init --quiet fixture
+          git -C fixture -c http.followRedirects=false -c core.hooksPath=/dev/null fetch --quiet --depth=1 --no-tags \
+            https://github.com/engaboali9226-mastoura/noor-platform.git "$source_sha"
+          git -C fixture -c core.hooksPath=/dev/null checkout --quiet --detach FETCH_HEAD
+          test "$(git -C fixture rev-parse HEAD)" = "$source_sha"
+          cd fixture
+          export GIT_ALLOW_PROTOCOL=file
+          suite=tests/noor-publication/test-pv6-configured-hooks.sh
+          printf '%s  %s\n' d7639d1e904f06fdfb1e6e8020f703d31de01f212e5e80d2cc06d240d3ff94ba "$suite" |
+            shasum -a 256 -c
+          selected=tests/noor-publication/only-pending-macos-fixtures.sh
+          {
+            sed '/^setup_configured_hook_fixture local$/,$d' "$suite"
+            printf '%s\n' 'listing_help=$(git hook list -h 2>&1 || :)'
+            sed -n '/^setup_configured_hook_fixture pre-reservation-recheck$/,/^test "\$PASS_COUNT" -eq 12$/p' "$suite" |
+              sed '$d'
+            printf '%s\n' 'test "$PASS_COUNT" -eq 3' 'test "$FAIL_COUNT" -eq 0'
+          } > "$selected"
+          sh -n "$selected"
+          sh "$selected"
       - name: Verify only the owner-review and durable-publication integration
         working-directory: control/publication
         run: python3 -m unittest -v
@@ -88,7 +116,7 @@ jobs:
           echo "Requested protected N1 preflight; issuer=$GITHUB_RUN_ID"
   preflight:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.mode == 'publish' && github.actor == 'noor-workflow-dispatcher[bot]' && github.triggering_actor == github.actor && github.run_attempt == 1
-    runs-on: macos-15
+    runs-on: macos-15-intel
     permissions:
       issues: read
     timeout-minutes: 8
@@ -113,7 +141,7 @@ jobs:
         run: python3 control/publication/publish_n1.py prepare
   publish:
     needs: preflight
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 15
     permissions:
       actions: read
