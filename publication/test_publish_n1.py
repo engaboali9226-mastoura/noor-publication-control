@@ -38,7 +38,8 @@ class PublicationIntegration(unittest.TestCase):
     def test_window_attestation_rejects_drift_without_admin_token(self):
         def rule(identifier, include, exclude, rule_type="creation"):
             return {"id": identifier, "enforcement": "active", "target": "branch",
-                    "updated_at": "2026-12-09T00:00:00.000Z",
+                    "created_at": "2026-12-09T03:00:00.000+03:00",
+                    "updated_at": "2026-12-09T03:00:00.000+03:00",
                     "conditions": {"ref_name": {"include": include, "exclude": exclude}},
                     "rules": [{"type": rule_type}]}
 
@@ -50,10 +51,14 @@ class PublicationIntegration(unittest.TestCase):
 
         with patch.object(n1, "PROTECTED_RULE_DIGESTS", rules):
             with patch.object(n1, "api", side_effect=(guard, window, freeze, production)):
-                snapshot = n1.window_snapshot(10)
-            contract = {**self.contract, "window_rules_sha256": snapshot}
+                snapshot, deadline = n1.window_snapshot(10)
+            self.assertEqual(deadline, n1.rule_epoch("2026-12-09T00:00:00Z") + 3600)
+            contract = {**self.contract, "window_rules_sha256": snapshot,
+                        "expires_at": deadline}
             with patch.object(n1, "api", side_effect=(guard, window, freeze, production)):
                 n1.verify_window(contract, "fixture", n1.PUBLISHER_APP_ID)
+            with patch.object(n1, "api", side_effect=(guard, window, freeze, production)), self.assertRaisesRegex(RuntimeError, "original window lifetime"):
+                n1.verify_window({**contract, "expires_at": deadline + 1}, "fixture", n1.PUBLISHER_APP_ID)
             broad = {"ref_name": {"include": ["refs/heads/pub/*"], "exclude": []}}
             variants = ({**window, "conditions": broad}, {**window, "bypass_actors": []},
                         {**window, "updated_at": "2026-12-09T00:00:01.000Z"})
@@ -62,6 +67,24 @@ class PublicationIntegration(unittest.TestCase):
                     n1.verify_window(contract, "fixture", n1.PUBLISHER_APP_ID)
             with patch.object(n1, "api", side_effect=(guard, window, {**freeze, "rules": []}, production)), self.assertRaises(RuntimeError):
                 n1.verify_window(contract, "fixture", n1.PUBLISHER_APP_ID)
+
+    def test_pinned_hook_installer_invocation(self):
+        repo = Path("/fixture")
+        with patch.object(n1, "run") as execute:
+            n1.install_policy(repo)
+        installer = str(repo / n1.SCRIPT_PATH / "install-hook.sh")
+        args, kwargs = execute.call_args_list[0]
+        self.assertEqual(args, ([installer, "--from-commit", n1.BASE, "--confirm"], repo))
+        self.assertEqual(kwargs["env"]["APPROVED_HOOK_SHA256"], n1.HOOK_SHA256)
+        self.assertNotIn("PUBLISHER_TOKEN", kwargs["env"])
+        self.assertEqual(execute.call_args_list[1].args, ([installer, "--check"], repo))
+
+    def test_ruleset_timestamp_offsets(self):
+        self.assertEqual(n1.rule_epoch("2026-12-09T11:44:40.819+03:00"),
+                         n1.rule_epoch("2026-12-09T08:44:40.819Z"))
+        for value in ("2026-12-09T08:44:40", "invalid"):
+            with self.assertRaises(RuntimeError):
+                n1.rule_epoch(value)
 
     def test_no_provisional_result_can_be_replayed_as_verified(self):
         exact = {"base": n1.BASE, "destination": n1.OBJECT}

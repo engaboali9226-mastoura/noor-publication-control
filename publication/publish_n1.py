@@ -1,4 +1,5 @@
 """One-use Policy-v6 publication for the pinned N1 candidate."""
+from datetime import datetime
 import hashlib
 import json
 import os
@@ -46,6 +47,7 @@ KEY = "n1-c7ba193f7b53.json"
 RESERVATION = f"reservations/{KEY}"
 OUTCOME = f"outcomes/{KEY}"
 SCRIPT_PATH = "etc/noor-publication/scripts"
+HOOK_SHA256 = "879caada86842c9d55bd22eec1c5eea0991ea8a164d158f89db32f21940946ed"
 CONTRACT = {
     "target": NOOR, "repo_id": 1284723703, "base": BASE, "base_ref": PRODUCT,
     "object": OBJECT, "tree": TREE, "diff_sha256": DIFF, "ref": DEST,
@@ -199,14 +201,22 @@ def verify_approval(contract, history, now):
             and review["comment"] == approval_text(contract), "Owner approval does not bind this manifest")
 
 
+def rule_epoch(value):
+    require(isinstance(value, str) and re.fullmatch(
+        r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})", value),
+        "Missing timezone-aware ruleset timestamp")
+    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    return int(parsed.timestamp())
+
+
 def window_snapshot(window_id, token=None):
     ids = (GUARD_ID, window_id, 28172272, 20030660)
     guard, window, freeze, production = (api(f"/repos/{NOOR}/rulesets/{rule}", token) for rule in ids)
     for evidence, identifier in zip((guard, window, freeze, production), ids):
         require(evidence["id"] == identifier and evidence["enforcement"] == "active"
-                and evidence["target"] == "branch"
-                and re.fullmatch(r"\d{4}-\d{2}-\d{2}T[^\s]+Z", evidence["updated_at"]),
+                and evidence["target"] == "branch",
                 "Missing active branch ruleset revision")
+        rule_epoch(evidence["updated_at"])
     guard_refs = guard["conditions"]["ref_name"]
     require(guard_refs["include"] == ["~ALL"]
             and set(guard_refs["exclude"]) == GUARD_EXCLUSIONS | {DEST}
@@ -224,14 +234,23 @@ def window_snapshot(window_id, token=None):
         projection = {k: protected[k] for k in RULE_FIELDS}
         require(digest(canonical(projection)) == PROTECTED_RULE_DIGESTS[protected["id"]],
                 "Frozen protections or required CI drifted")
-    return digest(canonical([{k: evidence[k] for k in (*RULE_FIELDS, "updated_at")}
-                             for evidence in (guard, window, freeze, production)]))
+    # Start the maximum lifetime no later than creation of this temporary
+    # rule or the guard change, not the later preflight time.
+    created = rule_epoch(window["created_at"])
+    guard_updated = rule_epoch(guard["updated_at"])
+    require(created <= guard_updated, "Window must exist before the guard exception")
+    deadline = min(created, guard_updated) + 3600
+    revision = digest(canonical([{k: evidence[k] for k in (*RULE_FIELDS, "created_at", "updated_at")}
+                                 for evidence in (guard, window, freeze, production)]))
+    return revision, deadline
 
 
 def verify_window(contract, publisher_token, app_id):
     require(app_id == PUBLISHER_APP_ID, "Configured Publisher app ID differs")
-    require(window_snapshot(contract["window_rule_id"], publisher_token) == contract["window_rules_sha256"],
+    revision, deadline = window_snapshot(contract["window_rule_id"], publisher_token)
+    require(revision == contract["window_rules_sha256"],
             "Ruleset revision drifted after preflight")
+    require(contract["expires_at"] <= deadline, "Manifest exceeds the original window lifetime")
 
 def scoped_token(token, repo):
     data = api("/installation/repositories?per_page=100", token)
@@ -304,6 +323,13 @@ def classify(exit_code, live_ref):
     return "requires-reconciliation"
 
 
+def install_policy(repo):
+    scripts = repo / SCRIPT_PATH
+    run([str(scripts / "install-hook.sh"), "--from-commit", BASE, "--confirm"],
+        repo, env={**clean_env(), "APPROVED_HOOK_SHA256": HOOK_SHA256})
+    run([str(scripts / "install-hook.sh"), "--check"], repo)
+
+
 def publish(contract, read_token, publisher_token, writer_token, publisher_app_id):
     run_id, control_sha = context()
     expected = manifest(contract["window_rule_id"], run_id, control_sha, contract["nonce"], contract["expires_at"], contract["window_rules_sha256"])
@@ -319,8 +345,7 @@ def publish(contract, read_token, publisher_token, writer_token, publisher_app_i
         ensure_no_drift(read_target(repo))
         verify_window(contract, publisher_token, publisher_app_id)
         scripts = repo / SCRIPT_PATH
-        run([str(scripts / "install-hook.sh"), "--from-commit", BASE], repo)
-        run([str(scripts / "install-hook.sh"), "--check"], repo)
+        install_policy(repo)
         run([str(scripts / "generate-gate.sh"), "--operation", OP, "--source-ref", SOURCE,
              "--source-object", OBJECT, "--destination-ref", DEST, "--required-remote-object", "0" * 40,
              "--authority-id", f"N1-RUN-{run_id}", "--nonce", contract["nonce"],
@@ -367,8 +392,11 @@ def main():
             ensure_no_drift(read_target(root))
             checkout_candidate(root)
         window = int(os.environ["WINDOW_RULESET_ID"])
-        contract = manifest(window, run_id, sha, secrets.token_hex(16),
-                            int(time.time()) + 3600, window_snapshot(window))
+        revision, deadline = window_snapshot(window)
+        now = int(time.time())
+        expiry = min(now + 3600, deadline)
+        require(now < expiry, "Original window has expired")
+        contract = manifest(window, run_id, sha, secrets.token_hex(16), expiry, revision)
         with open(os.environ["GITHUB_OUTPUT"], "ab") as out:
             out.write(b"manifest=" + canonical(contract) + b"\n")
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
