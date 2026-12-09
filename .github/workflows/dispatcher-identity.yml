@@ -22,9 +22,9 @@ jobs:
     steps:
       - name: Issue a repository-scoped installation token
         id: dispatcher
-        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
         with:
-          app-id: ${{ vars.DISPATCHER_APP_ID }}
+          client-id: Iv23li0EBIvBw69S8lgW
           private-key: ${{ secrets.DISPATCHER_APP_PRIVATE_KEY }}
           owner: engaboali9226-mastoura
           repositories: noor-publication-control
