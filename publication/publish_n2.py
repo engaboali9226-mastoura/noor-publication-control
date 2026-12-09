@@ -20,11 +20,11 @@ API = "https://api.github.com"
 REMOTE = f"https://github.com/{NOOR}.git"
 LEDGER_REMOTE = f"https://github.com/{LEDGER}.git"
 BASE = "6396b82255229f5dfdd9708b0b9949c8d65b4c31"
-OBJECT = "3bb273e4dcdec67f39aebef6cda7ca3c86eb0f32"
-TREE = "b0fc6da5a80fa9cdba96d88cc7e62755351821b0"
-DIFF = "ffabe61690ba5188248e5c2d47104cbd53f69583eeb189afb835f22eb0edf232"
+OBJECT = "7297c40f86a7bc75b012f60a43ef10ac8f477fc4"
+TREE = "676c8cc1e4d9804876600f3cf9f758bd24578242"
+DIFF = "8d332bf6406a667803b44ce967497a8bad93a5b714d9741348c33adfd9f89b54"
 PRODUCT = "refs/heads/product/noor-personal-mvp"
-DEST = "refs/heads/pub/3bb273e4dcde"
+DEST = "refs/heads/pub/7297c40f86a7"
 SOURCE = "refs/heads/local/n2"
 OP = "CREATE_NON_PROTECTED_BRANCH_EXACT_OBJECT"
 BOT = "noor-workflow-dispatcher[bot]"
@@ -42,8 +42,8 @@ GUARD_EXCLUSIONS = {
     "refs/heads/work/save-reliability", "refs/heads/work/r410-durable-save",
     "refs/heads/work/r410-durable-save-clean",
 }
-LEDGER_BASE = "b6d1a8ceac146eec1b91c17c9e50d843ad9dfe44"
-KEY = "n2-3bb273e4dcde.json"
+LEDGER_BASE = "c395759f7ab110f1d0558b3797b820699d2b7b75"
+KEY = "n2-7297c40f86a7.json"
 RESERVATION = f"reservations/{KEY}"
 OUTCOME = f"outcomes/{KEY}"
 SCRIPT_PATH = "etc/noor-publication/scripts"
@@ -55,7 +55,7 @@ CONTRACT = {
     "policy_source": BASE, "review_environment": ENV_ID, "attempt": 1,
 }
 PATCHES = (
-    ((7566758736, 7566759458, 7566760224, 7566760993), "06c8f3326d4cdc0e16d678af2b91197dad8f7e17f0fb35ad8459fbea708b5c4b"),
+    ((7567569756, 7567570632, 7567571460, 7567572103), "8d332bf6406a667803b44ce967497a8bad93a5b714d9741348c33adfd9f89b54"),
 )
 
 
@@ -155,7 +155,7 @@ def checkout_candidate(root, read_token, patch_sources=None, source_url=REMOTE):
     for ids, expected in PATCHES:
         patch = read_patch(ids, expected, read_token, patch_sources)
         git(repo, "apply", "--cached", "-", data=patch)
-    diff = git(repo, "diff", "--cached", "--binary", "--no-ext-diff", "--no-textconv", "--abbrev=7", BASE)
+    diff = git(repo, "diff", "--cached", "--binary", "--no-ext-diff", "--no-textconv", "--full-index", BASE)
     require(digest(diff) == DIFF, "Candidate diff drift")
     tree = git(repo, "write-tree").decode().strip()
     require(tree == TREE, "Candidate tree drift")
@@ -163,9 +163,9 @@ def checkout_candidate(root, read_token, patch_sources=None, source_url=REMOTE):
     for role in ("AUTHOR", "COMMITTER"):
         env.update({f"GIT_{role}_NAME": "NOOR Release Preparation",
                     f"GIT_{role}_EMAIL": "noor-release-preparation@users.noreply.github.com",
-                    f"GIT_{role}_DATE": "2026-12-09T21:23:30Z"})
+                    f"GIT_{role}_DATE": "1796854504 +0300"})
     obj = git(repo, "commit-tree", tree, "-p", BASE, env=env,
-              data=b"N2: reconcile uncertain saves through owner-scoped read-only receipts\n").decode().strip()
+              data=b"N2: reconcile uncertain saves through owner-scoped read-only receipts\n\nCorrect the R410 static assertion for the two approved outbox settlement paths.\n").decode().strip()
     require(obj == OBJECT, "Candidate object drift")
     git(repo, "reset", "--quiet", "--mixed", BASE)
     git(repo, "update-ref", SOURCE, obj)
