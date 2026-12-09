@@ -1,0 +1,53 @@
+name: N1 independent pre-merge integration evidence
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/n1-independent-evidence.yml'
+permissions: {}
+concurrency:
+  group: n1-independent-evidence-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+jobs:
+  isolated-n1:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Fetch only the independently published N1 object
+        shell: bash
+        run: |
+          set -euo pipefail
+          export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=https
+          git init --quiet candidate
+          git -C candidate -c http.followRedirects=false -c core.hooksPath=/dev/null fetch --quiet --depth=2 --no-tags \
+            https://github.com/engaboali9226-mastoura/noor-platform.git refs/heads/pub/c7ba193f7b53
+          git -C candidate -c core.hooksPath=/dev/null checkout --quiet --detach FETCH_HEAD
+          test "$(git -C candidate rev-parse HEAD)" = c7ba193f7b53ae552143fff1064813883638baff
+          test "$(git -C candidate rev-parse HEAD^{tree})" = 7be7d2983885b7598c92a0fe39748b9eee520577
+          test "$(git -C candidate rev-parse HEAD^)" = a833b333400966244f5fabe209bfc13b395aede4
+          cd candidate
+          printf '%s  %s\n' 435c4988ffb8c3d737848016b86268d5a47f23e800d814cb233c434a43153d96 tools/data-foundation/n1/scheduler-personal-day-boundaries.sql | sha256sum -c
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.x
+      - name: Compile pinned candidate for missing runtime integration
+        id: compile
+        working-directory: candidate
+        run: npm ci --no-audit --no-fund && npm run build
+      - name: R386 independent managed scheduler role and rollover regression
+        working-directory: candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Verify the same locked TS loader used by the successful S3 integration before starting services.
+          node --import tsx --input-type=module -e "await import('./tools/data-foundation/r386/s4-analytics-projection.mjs')"
+          # Reuse the candidate's existing pinned disposable Supabase lab setup.
+          # Substitute only its two unrelated test invocations, not the candidate.
+          source=tools/data-foundation/r386/g1-managed-isolate.sh
+          test "$(grep -c '^node tools/data-foundation/r386/g1-managed-' "$source")" = 2
+          lab=$(mktemp "$RUNNER_TEMP/n1-g234.XXXXXX.sh")
+          sed '/^node tools\/data-foundation\/r386\/g1-managed-/d' "$source" > "$lab"
+          printf '%s\n' 'node --import tsx tools/data-foundation/r386/g234-runtime-regression.mjs "$lab_dir/status.json"' >> "$lab"
+          bash -n "$lab"
+          bash "$lab"
+          rm -f "$lab"
