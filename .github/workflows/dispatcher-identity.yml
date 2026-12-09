@@ -20,6 +20,22 @@ jobs:
     timeout-minutes: 5
     environment: dispatcher-bootstrap
     steps:
+      - name: Match the stored key to the registered GitHub App
+        env:
+          DISPATCHER_KEY: ${{ secrets.DISPATCHER_APP_PRIVATE_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          expected='kPcpuKrOqUo1gQz9Ord+BfqaV5s9oXcc54STlbbPnSM='
+          if ! actual=$(printf '%s' "$DISPATCHER_KEY" | openssl rsa -pubout -outform DER 2>/dev/null | openssl sha256 -binary | openssl base64 -A); then
+            echo 'Stored dispatcher secret is not a readable RSA private key.' >&2
+            exit 1
+          fi
+          if [[ "$actual" != "$expected" ]]; then
+            echo 'Stored dispatcher key differs from the registered key pair.' >&2
+            exit 1
+          fi
+          echo 'Dispatcher key matches the registered public fingerprint.'
       - name: Issue a repository-scoped installation token
         id: dispatcher
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
