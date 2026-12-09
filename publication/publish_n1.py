@@ -29,6 +29,18 @@ OP = "CREATE_NON_PROTECTED_BRANCH_EXACT_OBJECT"
 BOT = "noor-workflow-dispatcher[bot]"
 ENV_ID = 30134858517
 OWNER_ID = 292347489
+PUBLISHER_APP_ID = 6133944
+GUARD_ID = 28850487
+PROTECTED_RULE_DIGESTS = {
+    28172272: "d7bd8d1ad567959b8578891c223707d0fc69b25e38dce1e14253ae87b12ba85f",
+    20030660: "348e665d4c465ea4d5d89d6d809563df2f5d3c19deea6c55586af7bd5ddb0de7",
+}
+RULE_FIELDS = ("id", "target", "enforcement", "conditions", "rules")
+GUARD_EXCLUSIONS = {
+    "refs/heads/review/r386-supabase-integration", "refs/heads/refs/heads/work/save-reliability",
+    "refs/heads/work/save-reliability", "refs/heads/work/r410-durable-save",
+    "refs/heads/work/r410-durable-save-clean",
+}
 LEDGER_BASE = "059fe749f95a89fdc33a83da476bc38c57f8492e"
 KEY = "n1-c7ba193f7b53.json"
 RESERVATION = f"reservations/{KEY}"
@@ -164,15 +176,17 @@ def context():
     return run_id, control_sha
 
 
-def manifest(window, run_id, control_sha, nonce, expiry):
-    require(type(window) is int and window > 0 and re.fullmatch(r"[0-9a-f]{32}", nonce),
+def manifest(window, run_id, control_sha, nonce, expiry, rules_digest):
+    require(type(window) is int and window > 0 and re.fullmatch(r"[0-9a-f]{32}", nonce)
+            and re.fullmatch(r"[0-9a-f]{64}", rules_digest),
             "Invalid window identifier or nonce")
     return {**CONTRACT, "run": run_id, "control_sha": control_sha,
-            "window_rule_id": window, "nonce": nonce, "expires_at": expiry}
+            "window_rule_id": window, "window_rules_sha256": rules_digest,
+            "publisher_app_id": PUBLISHER_APP_ID, "nonce": nonce, "expires_at": expiry}
 
 
 def approval_text(contract):
-    return f"APPROVE NOOR N1 {digest(canonical(contract))}"
+    return f"APPROVE NOOR N1 {digest(canonical(contract))} PUBLISHER-ONLY {PUBLISHER_APP_ID}"
 
 
 def verify_approval(contract, history, now):
@@ -185,24 +199,39 @@ def verify_approval(contract, history, now):
             and review["comment"] == approval_text(contract), "Owner approval does not bind this manifest")
 
 
-def verify_window(contract, publisher_token, app_id):
-    require(app_id > 0, "Missing approved Publisher app ID")
-    guard, window = (api(f"/repos/{NOOR}/rulesets/{rule}", publisher_token)
-                     for rule in (28850487, contract["window_rule_id"]))
-    require(guard["enforcement"] == "active" and guard["target"] == "branch"
-            and guard["conditions"]["ref_name"]["include"] == ["~ALL"]
-            and DEST in guard["conditions"]["ref_name"]["exclude"]
-            and not any(x.startswith("refs/heads/pub/") and x != DEST
-                        for x in guard["conditions"]["ref_name"]["exclude"])
-            and any(rule["type"] == "creation" for rule in guard["rules"]),
-            "Creation guard did not expose the exact-ref exception")
-    require(window["enforcement"] == "active" and window["target"] == "branch"
-            and window["conditions"]["ref_name"] == {"include": [DEST], "exclude": []}
-            and [rule["type"] for rule in window["rules"]] == ["creation"]
-            and window.get("bypass_actors") == [
-                {"actor_id": app_id, "actor_type": "Integration", "bypass_mode": "always"}],
-            "Cannot verify the publisher-only exact-ref window")
+def window_snapshot(window_id, token=None):
+    ids = (GUARD_ID, window_id, 28172272, 20030660)
+    guard, window, freeze, production = (api(f"/repos/{NOOR}/rulesets/{rule}", token) for rule in ids)
+    for evidence, identifier in zip((guard, window, freeze, production), ids):
+        require(evidence["id"] == identifier and evidence["enforcement"] == "active"
+                and evidence["target"] == "branch"
+                and re.fullmatch(r"\d{4}-\d{2}-\d{2}T[^\s]+Z", evidence["updated_at"]),
+                "Missing active branch ruleset revision")
+    guard_refs = guard["conditions"]["ref_name"]
+    require(guard_refs["include"] == ["~ALL"]
+            and set(guard_refs["exclude"]) == GUARD_EXCLUSIONS | {DEST}
+            and len(guard_refs["exclude"]) == len(GUARD_EXCLUSIONS) + 1
+            and [rule["type"] for rule in guard["rules"]] == ["creation"],
+            "Creation guard did not expose only the approved exact-ref exception")
+    require(window["conditions"]["ref_name"] == {"include": [DEST], "exclude": []}
+            and [rule["type"] for rule in window["rules"]] == ["creation"],
+            "Window does not restrict the exact ref")
+    expected_actor = {"actor_id": PUBLISHER_APP_ID, "actor_type": "Integration", "bypass_mode": "always"}
+    if "bypass_actors" in window:
+        require(window["bypass_actors"] == [expected_actor], "Wrong exception actor")
+    # The owner's exact review attests to the admin-only actor list. The app has no Administration scope.
+    for protected in (freeze, production):
+        projection = {k: protected[k] for k in RULE_FIELDS}
+        require(digest(canonical(projection)) == PROTECTED_RULE_DIGESTS[protected["id"]],
+                "Frozen protections or required CI drifted")
+    return digest(canonical([{k: evidence[k] for k in (*RULE_FIELDS, "updated_at")}
+                             for evidence in (guard, window, freeze, production)]))
 
+
+def verify_window(contract, publisher_token, app_id):
+    require(app_id == PUBLISHER_APP_ID, "Configured Publisher app ID differs")
+    require(window_snapshot(contract["window_rule_id"], publisher_token) == contract["window_rules_sha256"],
+            "Ruleset revision drifted after preflight")
 
 def scoped_token(token, repo):
     data = api("/installation/repositories?per_page=100", token)
@@ -277,7 +306,7 @@ def classify(exit_code, live_ref):
 
 def publish(contract, read_token, publisher_token, writer_token, publisher_app_id):
     run_id, control_sha = context()
-    expected = manifest(contract["window_rule_id"], run_id, control_sha, contract["nonce"], contract["expires_at"])
+    expected = manifest(contract["window_rule_id"], run_id, control_sha, contract["nonce"], contract["expires_at"], contract["window_rules_sha256"])
     require(contract == expected, "Manifest drift")
     review = api(f"/repos/{CONTROL}/actions/runs/{run_id}/approvals", read_token)
     verify_approval(contract, review, int(time.time()))
@@ -337,16 +366,17 @@ def main():
             root = Path(temp)
             ensure_no_drift(read_target(root))
             checkout_candidate(root)
-        contract = manifest(int(os.environ["WINDOW_RULESET_ID"]), run_id, sha,
-                            secrets.token_hex(16), int(time.time()) + 3600)
+        window = int(os.environ["WINDOW_RULESET_ID"])
+        contract = manifest(window, run_id, sha, secrets.token_hex(16),
+                            int(time.time()) + 3600, window_snapshot(window))
         with open(os.environ["GITHUB_OUTPUT"], "ab") as out:
             out.write(b"manifest=" + canonical(contract) + b"\n")
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
-            summary.write("Review the exact manifest and paste this string in the GitHub environment approval comment.\n\n")
+            summary.write("Verify the Publisher-only exception in admin GitHub Settings and compare the exact manifest. Paste this string in the GitHub environment approval comment after verifying both.\n\n")
             summary.write(approval_text(contract) + "\n\n    " + canonical(contract).decode() + "\n")
     elif sys.argv[1] in ("authorize", "publish"):
         contract = json.loads(os.environ["NOOR_MANIFEST"])
-        expected = manifest(int(os.environ["WINDOW_RULESET_ID"]), run_id, sha, contract["nonce"], contract["expires_at"])
+        expected = manifest(int(os.environ["WINDOW_RULESET_ID"]), run_id, sha, contract["nonce"], contract["expires_at"], contract["window_rules_sha256"])
         require(expected == contract, "Manifest changed since preflight")
         read_token = os.environ["GH_READ_TOKEN"]
         if sys.argv[1] == "authorize":

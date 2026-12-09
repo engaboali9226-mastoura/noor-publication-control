@@ -10,7 +10,7 @@ import publish_n1 as n1
 
 class PublicationIntegration(unittest.TestCase):
     def setUp(self):
-        self.contract = n1.manifest(10, 48358186104, "a" * 40, "b" * 32, 1800)
+        self.contract = n1.manifest(10, 48358186104, "a" * 40, "b" * 32, 1800, "c" * 64)
         self.review = {"state": "approved", "user": {"id": n1.OWNER_ID, "login": n1.OWNER},
                        "environments": [{"id": n1.ENV_ID}],
                        "comment": n1.approval_text(self.contract)}
@@ -35,20 +35,33 @@ class PublicationIntegration(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 n1.ensure_no_drift(refs)
 
-    def test_window_rejects_widened_rule_or_different_actor(self):
-        guard = {"enforcement": "active", "target": "branch",
-                 "conditions": {"ref_name": {"include": ["~ALL"], "exclude": [n1.DEST]}},
-                 "rules": [{"type": "creation"}]}
-        window = {"enforcement": "active", "target": "branch",
-                  "conditions": {"ref_name": {"include": [n1.DEST], "exclude": []}},
-                  "rules": [{"type": "creation"}],
-                  "bypass_actors": [{"actor_id": 77, "actor_type": "Integration", "bypass_mode": "always"}]}
-        with patch.object(n1, "api", side_effect=(guard, window)):
-            n1.verify_window(self.contract, "fixture", 77)
-        broad = {"ref_name": {"include": ["refs/heads/pub/*"], "exclude": []}}
-        for variant in ({**window, "conditions": broad}, {**window, "bypass_actors": []}):
-            with patch.object(n1, "api", side_effect=(guard, variant)), self.assertRaises(RuntimeError):
-                n1.verify_window(self.contract, "fixture", 77)
+    def test_window_attestation_rejects_drift_without_admin_token(self):
+        def rule(identifier, include, exclude, rule_type="creation"):
+            return {"id": identifier, "enforcement": "active", "target": "branch",
+                    "updated_at": "2026-12-09T00:00:00.000Z",
+                    "conditions": {"ref_name": {"include": include, "exclude": exclude}},
+                    "rules": [{"type": rule_type}]}
+
+        guard = rule(n1.GUARD_ID, ["~ALL"], sorted(n1.GUARD_EXCLUSIONS | {n1.DEST}))
+        window = rule(10, [n1.DEST], [])
+        freeze, production = rule(28172272, ["~ALL"], [], "update"), rule(20030660, [n1.PRODUCT], [], "pull_request")
+        rules = {x["id"]: n1.digest(n1.canonical({k: x[k] for k in n1.RULE_FIELDS}))
+                 for x in (freeze, production)}
+
+        with patch.object(n1, "PROTECTED_RULE_DIGESTS", rules):
+            with patch.object(n1, "api", side_effect=(guard, window, freeze, production)):
+                snapshot = n1.window_snapshot(10)
+            contract = {**self.contract, "window_rules_sha256": snapshot}
+            with patch.object(n1, "api", side_effect=(guard, window, freeze, production)):
+                n1.verify_window(contract, "fixture", n1.PUBLISHER_APP_ID)
+            broad = {"ref_name": {"include": ["refs/heads/pub/*"], "exclude": []}}
+            variants = ({**window, "conditions": broad}, {**window, "bypass_actors": []},
+                        {**window, "updated_at": "2026-12-09T00:00:01.000Z"})
+            for variant in variants:
+                with patch.object(n1, "api", side_effect=(guard, variant, freeze, production)), self.assertRaises(RuntimeError):
+                    n1.verify_window(contract, "fixture", n1.PUBLISHER_APP_ID)
+            with patch.object(n1, "api", side_effect=(guard, window, {**freeze, "rules": []}, production)), self.assertRaises(RuntimeError):
+                n1.verify_window(contract, "fixture", n1.PUBLISHER_APP_ID)
 
     def test_no_provisional_result_can_be_replayed_as_verified(self):
         exact = {"base": n1.BASE, "destination": n1.OBJECT}
