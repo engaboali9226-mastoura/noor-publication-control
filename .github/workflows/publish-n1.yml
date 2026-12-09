@@ -24,6 +24,8 @@ jobs:
   fixtures:
     if: github.event_name == 'pull_request'
     runs-on: macos-15
+    permissions:
+      issues: read
     timeout-minutes: 7
     steps:
       - name: Fetch only the pinned control revision
@@ -39,6 +41,23 @@ jobs:
       - name: Verify only the owner-review and durable-publication integration
         working-directory: control/publication
         run: python3 -m unittest -v
+      - name: Qualify authenticated public reads while the N1 window is closed
+        working-directory: control/publication
+        env:
+          GH_READ_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import publish_n1 as n1
+          token = os.environ['GH_READ_TOKEN']
+          n1.verify_target_metadata(token)
+          for ids, expected in n1.PATCHES:
+              n1.read_patch(ids, expected, token)
+          for identifier in (n1.GUARD_ID, 29127735, *n1.PROTECTED_RULE_DIGESTS):
+              rule = n1.api(f'/repos/{n1.NOOR}/rulesets/{identifier}', token)
+              n1.require(rule['id'] == identifier, 'Ruleset identity mismatch')
+          print('Authenticated public metadata, pinned patches and ruleset reads passed.')
+          PY
   issue:
     if: github.ref == 'refs/heads/main' && inputs.mode == 'issue' && github.actor == 'engaboali9226-mastoura' && github.triggering_actor == github.actor && github.run_attempt == 1
     runs-on: ubuntu-latest
@@ -70,6 +89,8 @@ jobs:
   preflight:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.mode == 'publish' && github.actor == 'noor-workflow-dispatcher[bot]' && github.triggering_actor == github.actor && github.run_attempt == 1
     runs-on: macos-15
+    permissions:
+      issues: read
     timeout-minutes: 8
     outputs:
       manifest: ${{ steps.manifest.outputs.manifest }}
@@ -84,10 +105,11 @@ jobs:
             https://github.com/engaboali9226-mastoura/noor-publication-control.git "$GITHUB_SHA"
           git -C control -c core.hooksPath=/dev/null checkout --quiet --detach FETCH_HEAD
           test "$(git -C control rev-parse HEAD)" = "$GITHUB_SHA"
-      - name: Reconstruct exact candidate and bind this run without credentials
+      - name: Reconstruct exact candidate and bind this run with read-only API access
         id: manifest
         env:
           WINDOW_RULESET_ID: ${{ inputs.window_ruleset_id }}
+          GH_READ_TOKEN: ${{ github.token }}
         run: python3 control/publication/publish_n1.py prepare
   publish:
     needs: preflight
@@ -95,6 +117,7 @@ jobs:
     timeout-minutes: 15
     permissions:
       actions: read
+      issues: read
     environment: noor-publication
     steps:
       - name: Fetch only the pinned control revision

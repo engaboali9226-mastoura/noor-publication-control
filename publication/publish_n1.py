@@ -78,10 +78,10 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def api(path, token=None):
-    headers = {"Accept": "application/vnd.github+json", "User-Agent": "NOOR-Control"}
-    if token:
-        headers["Authorization"] = f"Bearer {token}"
+def api(path, token):
+    require(isinstance(token, str) and bool(token.strip()), "Missing authenticated GitHub read token")
+    headers = {"Accept": "application/vnd.github+json", "User-Agent": "NOOR-Control",
+               "Authorization": f"Bearer {token}"}
     opener = urllib.request.build_opener(NoRedirect)
     with opener.open(urllib.request.Request(API + path, headers=headers), timeout=20) as reply:
         require(reply.geturl() == API + path, "Unexpected GitHub API redirect")
@@ -125,13 +125,26 @@ def ensure_no_drift(refs):
     require(refs == {PRODUCT: BASE}, "Production base drifted or destination exists")
 
 
-def verify_target_metadata():
-    repo = api(f"/repos/{NOOR}")
+def verify_target_metadata(read_token):
+    repo = api(f"/repos/{NOOR}", read_token)
     require(repo["id"] == CONTRACT["repo_id"] and repo["full_name"] == NOOR
             and repo["clone_url"] == REMOTE and not repo["archived"], "Repository identity mismatch")
 
 
-def checkout_candidate(root, patch_sources=None, source_url=REMOTE):
+def read_patch(ids, expected, read_token, patch_sources=None):
+    parts = []
+    for issue_comment in ids:
+        path = f"/repos/{NOOR}/issues/comments/{issue_comment}"
+        comment = patch_sources(path) if patch_sources else api(path, read_token)
+        block = re.search(r"```diff\n([\s\S]*?)```", comment["body"])
+        require(block is not None, f"Missing pinned patch {issue_comment}")
+        parts.append(block[1])
+    patch = "".join(parts).encode()
+    require(digest(patch) == expected, "Pinned patch input changed")
+    return patch
+
+
+def checkout_candidate(root, read_token, patch_sources=None, source_url=REMOTE):
     repo = root / "candidate"
     repo.mkdir()
     git(repo, "init", "--quiet")
@@ -141,14 +154,7 @@ def checkout_candidate(root, patch_sources=None, source_url=REMOTE):
     require(git(repo, "rev-parse", "FETCH_HEAD").decode().strip() == BASE, "Fetched wrong base")
     git(repo, "checkout", "--quiet", "--detach", BASE)
     for ids, expected in PATCHES:
-        parts = []
-        for issue_comment in ids:
-            comment = (patch_sources or api)(f"/repos/{NOOR}/issues/comments/{issue_comment}")
-            block = re.search(r"```diff\n([\s\S]*?)```", comment["body"])
-            require(block is not None, f"Missing pinned patch {issue_comment}")
-            parts.append(block[1])
-        patch = "".join(parts).encode()
-        require(digest(patch) == expected, "Pinned patch input changed")
+        patch = read_patch(ids, expected, read_token, patch_sources)
         git(repo, "apply", "--cached", "-", data=patch)
     diff = git(repo, "diff", "--cached", "--binary", "--no-ext-diff", "--no-textconv", "--abbrev=7", BASE)
     require(digest(diff) == DIFF, "Candidate diff drift")
@@ -209,7 +215,7 @@ def rule_epoch(value):
     return int(parsed.timestamp())
 
 
-def window_snapshot(window_id, token=None):
+def window_snapshot(window_id, token):
     ids = (GUARD_ID, window_id, 28172272, 20030660)
     guard, window, freeze, production = (api(f"/repos/{NOOR}/rulesets/{rule}", token) for rule in ids)
     for evidence, identifier in zip((guard, window, freeze, production), ids):
@@ -338,10 +344,10 @@ def publish(contract, read_token, publisher_token, writer_token, publisher_app_i
     verify_approval(contract, review, int(time.time()))
     scoped_token(publisher_token, NOOR)
     scoped_token(writer_token, LEDGER)
-    verify_target_metadata()
+    verify_target_metadata(read_token)
     with tempfile.TemporaryDirectory(prefix="noor-n1-") as temp:
         root = Path(temp)
-        repo = checkout_candidate(root)
+        repo = checkout_candidate(root, read_token)
         ensure_no_drift(read_target(repo))
         verify_window(contract, publisher_token, publisher_app_id)
         scripts = repo / SCRIPT_PATH
@@ -386,13 +392,14 @@ def publish(contract, read_token, publisher_token, writer_token, publisher_app_i
 def main():
     run_id, sha = context()
     if sys.argv[1] == "prepare":
-        verify_target_metadata()
+        read_token = os.environ["GH_READ_TOKEN"]
+        verify_target_metadata(read_token)
         with tempfile.TemporaryDirectory(prefix="noor-n1-preflight-") as temp:
             root = Path(temp)
             ensure_no_drift(read_target(root))
-            checkout_candidate(root)
+            checkout_candidate(root, read_token)
         window = int(os.environ["WINDOW_RULESET_ID"])
-        revision, deadline = window_snapshot(window)
+        revision, deadline = window_snapshot(window, read_token)
         now = int(time.time())
         expiry = min(now + 3600, deadline)
         require(now < expiry, "Original window has expired")

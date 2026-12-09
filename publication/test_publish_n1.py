@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+import urllib.error
 from unittest.mock import patch
 
 import publish_n1 as n1
@@ -14,6 +15,30 @@ class PublicationIntegration(unittest.TestCase):
         self.review = {"state": "approved", "user": {"id": n1.OWNER_ID, "login": n1.OWNER},
                        "environments": [{"id": n1.ENV_ID}],
                        "comment": n1.approval_text(self.contract)}
+
+    def test_authenticated_reads_fail_closed_without_anonymous_retry(self):
+        path = f"/repos/{n1.NOOR}"
+        with patch.object(n1.urllib.request, "build_opener") as factory:
+            with self.assertRaisesRegex(RuntimeError, "Missing authenticated"):
+                n1.api(path, "")
+            factory.assert_not_called()
+            opener = factory.return_value
+            opener.open.side_effect = urllib.error.HTTPError(n1.API + path, 403, "rate limit exceeded", {}, None)
+            with self.assertRaises(urllib.error.HTTPError):
+                n1.api(path, "fixture-read-token")
+            opener.open.assert_called_once()
+            request = opener.open.call_args.args[0]
+            self.assertEqual(request.get_header("Authorization"), "Bearer fixture-read-token")
+            self.assertEqual(request.full_url, n1.API + path)
+            self.assertEqual(request.get_method(), "GET")
+
+    def test_pinned_patch_reads_pass_the_read_token_and_reject_drift(self):
+        patch_bytes = b"fixture\n"
+        with patch.object(n1, "api", return_value={"body": "```diff\nfixture\n```"}) as read:
+            self.assertEqual(n1.read_patch((123,), n1.digest(patch_bytes), "fixture"), patch_bytes)
+            read.assert_called_once_with(f"/repos/{n1.NOOR}/issues/comments/123", "fixture")
+            with self.assertRaisesRegex(RuntimeError, "Pinned patch input changed"):
+                n1.read_patch((123,), "wrong", "fixture")
 
     def test_owner_review_is_bound_to_exact_execution(self):
         n1.verify_approval(self.contract, [self.review], 100)
@@ -51,7 +76,7 @@ class PublicationIntegration(unittest.TestCase):
 
         with patch.object(n1, "PROTECTED_RULE_DIGESTS", rules):
             with patch.object(n1, "api", side_effect=(guard, window, freeze, production)):
-                snapshot, deadline = n1.window_snapshot(10)
+                snapshot, deadline = n1.window_snapshot(10, "fixture")
             self.assertEqual(deadline, n1.rule_epoch("2026-12-09T00:00:00Z") + 3600)
             contract = {**self.contract, "window_rules_sha256": snapshot,
                         "expires_at": deadline}
