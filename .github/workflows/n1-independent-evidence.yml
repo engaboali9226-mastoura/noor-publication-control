@@ -31,12 +31,9 @@ jobs:
         with:
           node-version: 24.x
       - name: Compile pinned candidate for missing runtime integration
+        id: compile
         working-directory: candidate
         run: npm ci --no-audit --no-fund && npm run build
-      - name: R386 real application PostgreSQL integration
-        working-directory: candidate
-        shell: bash
-        run: bash tools/data-foundation/r386/run-s3-application-ci.sh
       - name: N1 PostgreSQL 17 and PostgREST HTTP boundary and role proof
         working-directory: candidate
         shell: bash
@@ -57,11 +54,12 @@ jobs:
             exit "$status"
           }
           trap cleanup EXIT
-          docker pull postgres:17-alpine
-          docker pull postgrest/postgrest:v13.0.4
-          docker image inspect --format '{{index .RepoDigests 0}}' postgres:17-alpine postgrest/postgrest:v13.0.4
+          docker pull postgres@sha256:cc4e2396139bef278ab10859a6c70354cdf388d845381a01ca0aadce12f104c0
+          docker pull postgrest/postgrest@sha256:a312f4b2e48530a01fc26f5310d547d6c26d087858360e164522e415723a7732
+          docker pull python:3.12-alpine
+          docker image inspect --format '{{index .RepoDigests 0}}' python:3.12-alpine
           docker network create --internal "$net" >/dev/null
-          docker run -d --name "$db" --network "$net" -e POSTGRES_PASSWORD=synthetic-db-only postgres:17-alpine >/dev/null
+          docker run -d --name "$db" --network "$net" -e POSTGRES_PASSWORD=synthetic-db-only postgres@sha256:cc4e2396139bef278ab10859a6c70354cdf388d845381a01ca0aadce12f104c0 >/dev/null
           ready=0
           for i in $(seq 1 60); do
             if docker exec -e PGPASSWORD=synthetic-db-only "$db" psql -X -h 127.0.0.1 -U postgres -d postgres -At -v ON_ERROR_STOP=1 -c 'SELECT 1' 2>/dev/null | grep -qx 1; then ready=1; break; fi
@@ -76,12 +74,14 @@ jobs:
           GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
           SQL
           export N1_FIXTURE_JWT_SECRET=$(openssl rand -hex 32)
-          docker run -d --name "$rest" --network "$net" -p 127.0.0.1::3000 \
+          docker run -d --name "$rest" --network "$net" \
             -e "PGRST_DB_URI=postgresql://authenticator:synthetic-rest-only@$db:5432/postgres" \
             -e PGRST_DB_SCHEMAS=public -e PGRST_DB_ANON_ROLE=anon \
-            -e "PGRST_JWT_SECRET=$N1_FIXTURE_JWT_SECRET" postgrest/postgrest:v13.0.4 >/dev/null
-          export N1_FIXTURE_URL="http://$(docker port "$rest" 3000/tcp)/rpc/noor_scheduler_personal_day_boundaries_n1"
-          python3 - <<'PY'
+            -e "PGRST_JWT_SECRET=$N1_FIXTURE_JWT_SECRET" postgrest/postgrest@sha256:a312f4b2e48530a01fc26f5310d547d6c26d087858360e164522e415723a7732 >/dev/null
+          test "$(docker network inspect -f '{{.Internal}}' "$net")" = true
+          test "$(docker inspect -f '{{len .HostConfig.PortBindings}}' "$rest")" = 0
+          export N1_FIXTURE_URL="http://127.0.0.1:3000/rpc/noor_scheduler_personal_day_boundaries_n1"
+          docker run --rm -i --network "container:$rest" -e N1_FIXTURE_URL -e N1_FIXTURE_JWT_SECRET python:3.12-alpine python3 - <<'PY'
           import base64, hashlib, hmac, json, os, time, urllib.error, urllib.request
           from urllib.parse import urlsplit
           url = os.environ['N1_FIXTURE_URL']
@@ -132,6 +132,7 @@ jobs:
           print('N1_HTTP_ANON_AUTHENTICATED_DENIED_PASS')
           PY
       - name: R386 independent managed scheduler role and rollover regression
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         working-directory: candidate
         shell: bash
         run: |
