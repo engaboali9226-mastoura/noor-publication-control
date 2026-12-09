@@ -26,7 +26,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          expected='kPcpuKrOqUo1gQz9Ord+BfqaV5s9oXcc54STlbbPnSM='
+          expected='WBVZGPQYN5T7i1Zfzp43pPf0B7D5kNOJty2YVHVuOJU='
           if ! actual=$(printf '%s' "$DISPATCHER_KEY" | openssl rsa -pubout -outform DER 2>/dev/null | openssl sha256 -binary | openssl base64 -A); then
             echo 'Stored dispatcher secret is not a readable RSA private key.' >&2
             exit 1
