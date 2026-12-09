@@ -1,0 +1,175 @@
+name: Qualify isolated publication credentials
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        required: true
+        type: choice
+        options: [issue, qualify]
+      correlation:
+        required: false
+        type: string
+permissions: {}
+run-name: Qualify publication ${{ inputs.mode }} ${{ inputs.correlation }}
+jobs:
+  issue:
+    if: github.ref == 'refs/heads/main' && inputs.mode == 'issue' && github.actor == 'engaboali9226-mastoura' && github.triggering_actor == github.actor && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: dispatcher-bootstrap
+    steps:
+      - name: Issue dispatcher token for control only
+        id: dispatcher
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+        with:
+          client-id: Iv23li0EBIvBw69S8lgW
+          private-key: ${{ secrets.DISPATCHER_APP_PRIVATE_KEY }}
+          owner: engaboali9226-mastoura
+          repositories: noor-publication-control
+          permission-actions: write
+      - name: Request the protected qualification
+        env:
+          DISPATCH_TOKEN: ${{ steps.dispatcher.outputs.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          body=$(jq -cn --arg correlation "$GITHUB_RUN_ID" '{ref:"main",inputs:{mode:"qualify",correlation:$correlation}}')
+          curl --fail --silent --show-error --max-time 30 --output /dev/null \
+            -X POST -H "Authorization: Bearer $DISPATCH_TOKEN" -H 'Content-Type: application/json' \
+            --data "$body" https://api.github.com/repos/engaboali9226-mastoura/noor-publication-control/actions/workflows/qualify-publication.yml/dispatches
+          echo "Requested qualification; correlation=$GITHUB_RUN_ID"
+  qualify:
+    if: github.ref == 'refs/heads/main' && inputs.mode == 'qualify' && github.actor == 'noor-workflow-dispatcher[bot]' && github.triggering_actor == github.actor && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    concurrency:
+      group: noor-publication-ledger-qualification
+      cancel-in-progress: false
+    environment: noor-publication
+    steps:
+      - name: Compare both stored keys against registered public fingerprints
+        env:
+          PUBLISHER_KEY: ${{ secrets.NOOR_PUBLISHER_APP_PRIVATE_KEY }}
+          LEDGER_KEY: ${{ secrets.NOOR_LEDGER_APP_PRIVATE_KEY }}
+          PUBLISHER_FINGERPRINT: ${{ vars.NOOR_PUBLISHER_APP_KEY_FINGERPRINT }}
+          LEDGER_FINGERPRINT: ${{ vars.NOOR_LEDGER_APP_KEY_FINGERPRINT }}
+          CORRELATION: ${{ inputs.correlation }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$CORRELATION" =~ ^[0-9]+$ ]]
+          match_key() {
+            local label=$1 key=$2 expected=$3 actual
+            [[ "$expected" =~ ^[A-Za-z0-9+/]{43}=$ ]]
+            actual=$(printf '%s' "$key" | openssl rsa -pubout -outform DER 2>/dev/null | openssl sha256 -binary | openssl base64 -A)
+            [[ "$actual" == "$expected" ]] || { echo "$label fingerprint mismatch" >&2; return 1; }
+            echo "$label fingerprint matches"
+          }
+          [[ "$PUBLISHER_FINGERPRINT" != "$LEDGER_FINGERPRINT" ]]
+          match_key Publisher "$PUBLISHER_KEY" "$PUBLISHER_FINGERPRINT"
+          match_key Ledger "$LEDGER_KEY" "$LEDGER_FINGERPRINT"
+      - name: Issue publisher token restricted to NOOR
+        id: publisher
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+        with:
+          client-id: ${{ vars.NOOR_PUBLISHER_APP_CLIENT_ID }}
+          private-key: ${{ secrets.NOOR_PUBLISHER_APP_PRIVATE_KEY }}
+          owner: engaboali9226-mastoura
+          repositories: noor-platform
+          permission-contents: write
+      - name: Issue writer token restricted to the ledger
+        id: writer
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+        with:
+          client-id: ${{ vars.NOOR_LEDGER_APP_CLIENT_ID }}
+          private-key: ${{ secrets.NOOR_LEDGER_APP_PRIVATE_KEY }}
+          owner: engaboali9226-mastoura
+          repositories: noor-publication-ledger
+          permission-contents: write
+      - name: Verify app and installation identity and token repository bounds
+        env:
+          PUBLISHER_SLUG: ${{ steps.publisher.outputs.app-slug }}
+          PUBLISHER_INSTALLATION: ${{ steps.publisher.outputs.installation-id }}
+          PUBLISHER_TOKEN: ${{ steps.publisher.outputs.token }}
+          WRITER_SLUG: ${{ steps.writer.outputs.app-slug }}
+          WRITER_INSTALLATION: ${{ steps.writer.outputs.installation-id }}
+          LEDGER_TOKEN: ${{ steps.writer.outputs.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$PUBLISHER_SLUG:$PUBLISHER_INSTALLATION" = 'noor-policy-v6-publisher:190873420'
+          test "$WRITER_SLUG:$WRITER_INSTALLATION" = 'noor-authorization-ledger-writer:190875656'
+          one_repo() {
+            curl --fail --silent --show-error --max-time 30 -H "Authorization: Bearer $1" \
+              'https://api.github.com/installation/repositories?per_page=100' |
+              jq -e --arg full_name "$2" '.total_count == 1 and [.repositories[].full_name] == [$full_name]' >/dev/null
+            echo "Confirmed sole repository: $2"
+          }
+          one_repo "$PUBLISHER_TOKEN" engaboali9226-mastoura/noor-platform
+          one_repo "$LEDGER_TOKEN" engaboali9226-mastoura/noor-publication-ledger
+      - name: Prove one durable synthetic reservation and deny replay
+        env:
+          LEDGER_TOKEN: ${{ steps.writer.outputs.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_ALLOW_PROTOCOL=https
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          export GIT_ASKPASS="$work/askpass"
+          cat > "$GIT_ASKPASS" <<'ASKPASS'
+          #!/bin/sh
+          case "$1" in
+            Username*) printf '%s\n' x-access-token ;;
+            Password*) printf '%s\n' "$LEDGER_TOKEN" ;;
+            *) exit 1 ;;
+          esac
+          ASKPASS
+          chmod 700 "$GIT_ASKPASS"
+          remote=https://github.com/engaboali9226-mastoura/noor-publication-ledger.git
+          ref=refs/heads/main
+          path=evidence/qualification/ledger-writer-v1.json
+          git -C "$work" init -q
+          git -C "$work" remote add origin "$remote"
+          git -C "$work" fetch -q --no-tags origin "$ref"
+          base=$(git -C "$work" rev-parse FETCH_HEAD)
+          git -C "$work" merge-base --is-ancestor 8cb046ca5f8e7de51ba4983927f4207344dad515 "$base"
+          if git -C "$work" cat-file -e "$base:$path" 2>/dev/null; then
+            echo 'Replay refused before any write.' >&2
+            exit 1
+          fi
+          git -C "$work" config user.name 'NOOR Authorization Ledger Writer qualification'
+          git -C "$work" config user.email 'ledger-qualification@users.noreply.github.com'
+          for contender in first second; do
+            git -C "$work" checkout -q --detach "$base"
+            mkdir -p "$work/evidence/qualification"
+            printf '{"kind":"synthetic-qualification","authorization":false,"contender":"%s","run":%s}\n' "$contender" "$GITHUB_RUN_ID" > "$work/$path"
+            git -C "$work" -c core.hooksPath=/dev/null add -- "$path"
+            git -C "$work" -c core.hooksPath=/dev/null commit -qm "Reserve qualification fixture ($contender)"
+            git -C "$work" rev-parse HEAD > "$work/$contender.oid"
+          done
+          first=$(cat "$work/first.oid")
+          second=$(cat "$work/second.oid")
+          push_candidate() {
+            if git -C "$work" -c core.hooksPath=/dev/null push --porcelain origin "$1:$ref" > "$work/$2.push" 2>&1; then
+              echo success > "$work/$2.result"
+            else
+              echo refused > "$work/$2.result"
+            fi
+          }
+          push_candidate "$first" first & first_pid=$!
+          push_candidate "$second" second & second_pid=$!
+          wait "$first_pid"
+          wait "$second_pid"
+          git -C "$work" fetch -q --no-tags origin "$ref"
+          winner=$(git -C "$work" rev-parse FETCH_HEAD)
+          [[ "$winner" == "$first" || "$winner" == "$second" ]]
+          test "$(git -C "$work" rev-parse "$winner^1")" = "$base"
+          test "$(git -C "$work" diff --name-status "$base" "$winner")" = "$(printf 'A\t%s' "$path")"
+          test "$(grep -hcx success "$work/first.result" "$work/second.result" | awk '{sum+=$1} END {print sum}')" = 1
+          git -C "$work" show "$winner:$path" | jq -e --argjson run "$GITHUB_RUN_ID" '.kind == "synthetic-qualification" and .authorization == false and .run == $run' >/dev/null
+          # Re-read in a fresh checkout before any replay could generate a commit.
+          git -C "$work" fetch -q --no-tags origin "$ref"
+          git -C "$work" cat-file -e "FETCH_HEAD:$path"
+          test "$(git -C "$work" rev-parse FETCH_HEAD)" = "$winner"
+          echo "One synthetic reservation persisted; competing push rejected; replay refused at $winner."
