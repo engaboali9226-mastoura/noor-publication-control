@@ -69,21 +69,28 @@ jobs:
       - name: Verify only the owner-review and durable-publication integration
         working-directory: control/publication
         run: python3 -m unittest -v test_publish_n2
-      - name: Qualify authenticated public reads while the N2 window is closed
+      - name: Qualify exact corrected N2 reconstruction while the window is closed
         working-directory: control/publication
         env:
           GH_READ_TOKEN: ${{ github.token }}
         run: |
           python3 - <<'PY'
           import os
+          import tempfile
+          from pathlib import Path
           import publish_n2 as n2
           token = os.environ['GH_READ_TOKEN']
           n2.verify_target_metadata(token)
-          for ids, expected in n2.PATCHES:
-              n2.read_patch(ids, expected, token)
-          for identifier in (n2.GUARD_ID, 29127735, *n2.PROTECTED_RULE_DIGESTS):
+          with tempfile.TemporaryDirectory(prefix='noor-n2-review-') as temp:
+              root = Path(temp)
+              n2.ensure_no_drift(n2.read_target(root))
+              n2.checkout_candidate(root, token)
+          print('Exact corrected N2 diff, tree and commit reconstructed without publication.')
+          for identifier in (n2.GUARD_ID, 29144390, *n2.PROTECTED_RULE_DIGESTS):
               rule = n2.api(f'/repos/{n2.NOOR}/rulesets/{identifier}', token)
               n2.require(rule['id'] == identifier, 'Ruleset identity mismatch')
+              if identifier == 29144390:
+                  n2.require(rule['enforcement'] == 'disabled', 'Previous N2 window still active')
           print('Authenticated public metadata, pinned patches and ruleset reads passed.')
           PY
   issue:
