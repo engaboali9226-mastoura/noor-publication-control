@@ -19,12 +19,13 @@ LEDGER = f"{OWNER}/noor-publication-ledger"
 API = "https://api.github.com"
 REMOTE = f"https://github.com/{NOOR}.git"
 LEDGER_REMOTE = f"https://github.com/{LEDGER}.git"
-BASE = "6396b82255229f5dfdd9708b0b9949c8d65b4c31"
-OBJECT = "7297c40f86a7bc75b012f60a43ef10ac8f477fc4"
-TREE = "676c8cc1e4d9804876600f3cf9f758bd24578242"
-DIFF = "8d332bf6406a667803b44ce967497a8bad93a5b714d9741348c33adfd9f89b54"
+BASE = "286236bc99c10a2951ee363a778f3a2f51f9833d"
+OBJECT = "990e894c056082a2aca45a55604a43f1db91ec67"
+TREE = "71423c43c70418fb3d1c3211f7cd79960357abe3"
+DIFF = "0cafe8672ab7374267fc567c0dc66e985971a176befdc2a31ce3c72755d6ca78"
+RAW_COMMIT_SHA256 = "39c85c385d057df01de9bfcb1986ce9550dc4c948c97b3a361cf45d735a40676"
 PRODUCT = "refs/heads/product/noor-personal-mvp"
-DEST = "refs/heads/pub/7297c40f86a7"
+DEST = "refs/heads/pub/990e894c0560"
 SOURCE = "refs/heads/local/n2"
 OP = "CREATE_NON_PROTECTED_BRANCH_EXACT_OBJECT"
 BOT = "noor-workflow-dispatcher[bot]"
@@ -42,8 +43,8 @@ GUARD_EXCLUSIONS = {
     "refs/heads/work/save-reliability", "refs/heads/work/r410-durable-save",
     "refs/heads/work/r410-durable-save-clean",
 }
-LEDGER_BASE = "c395759f7ab110f1d0558b3797b820699d2b7b75"
-KEY = "n2-7297c40f86a7.json"
+LEDGER_BASE = "35e0ca93267165a095ef4da2e71654b424a5f76d"
+KEY = "n2-990e894c0560.json"
 RESERVATION = f"reservations/{KEY}"
 OUTCOME = f"outcomes/{KEY}"
 SCRIPT_PATH = "etc/noor-publication/scripts"
@@ -55,7 +56,7 @@ CONTRACT = {
     "policy_source": BASE, "review_environment": ENV_ID, "attempt": 1,
 }
 PATCHES = (
-    ((7567569756, 7567570632, 7567571460, 7567572103), "8d332bf6406a667803b44ce967497a8bad93a5b714d9741348c33adfd9f89b54"),
+    ((7574017141, 7574018751), "cd13e9a75fef007165f189c3ed0c22d424193a61963aae88d16f6f0272a50c0d"),
 )
 
 
@@ -161,12 +162,14 @@ def checkout_candidate(root, read_token, patch_sources=None, source_url=REMOTE):
     require(tree == TREE, "Candidate tree drift")
     env = clean_env()
     for role in ("AUTHOR", "COMMITTER"):
-        env.update({f"GIT_{role}_NAME": "NOOR Release Preparation",
-                    f"GIT_{role}_EMAIL": "noor-release-preparation@users.noreply.github.com",
-                    f"GIT_{role}_DATE": "1796854504 +0300"})
+        env.update({f"GIT_{role}_NAME": "Codex",
+                    f"GIT_{role}_EMAIL": "codex@users.noreply.github.com",
+                    f"GIT_{role}_DATE": "1796873398 +0000"})
     obj = git(repo, "commit-tree", tree, "-p", BASE, env=env,
-              data=b"N2: reconcile uncertain saves through owner-scoped read-only receipts\n\nCorrect the R410 static assertion for the two approved outbox settlement paths.\n").decode().strip()
+              data=b"N2: fence outbox hydration and reconcile retained completion receipts\n").decode().strip()
     require(obj == OBJECT, "Candidate object drift")
+    require(digest(git(repo, "cat-file", "commit", obj)) == RAW_COMMIT_SHA256,
+            "Candidate raw commit drift")
     git(repo, "reset", "--quiet", "--mixed", BASE)
     git(repo, "update-ref", SOURCE, obj)
     return repo
