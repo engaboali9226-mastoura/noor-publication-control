@@ -44,7 +44,7 @@ jobs:
           set -euo pipefail
           test "$(uname -s)" = Darwin
           test "$(uname -m)" = x86_64
-          source_sha=6396b82255229f5dfdd9708b0b9949c8d65b4c31
+          source_sha=286236bc99c10a2951ee363a778f3a2f51f9833d
           export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=https
           git init --quiet fixture
           git -C fixture -c http.followRedirects=false -c core.hooksPath=/dev/null fetch --quiet --depth=1 --no-tags \
@@ -86,10 +86,11 @@ jobs:
               n2.ensure_no_drift(n2.read_target(root))
               n2.checkout_candidate(root, token)
           print('Exact corrected N2 diff, tree and commit reconstructed without publication.')
-          for identifier in (n2.GUARD_ID, 29144390, *n2.PROTECTED_RULE_DIGESTS):
+          previous_windows = (29144390, 29147172)
+          for identifier in (n2.GUARD_ID, *previous_windows, *n2.PROTECTED_RULE_DIGESTS):
               rule = n2.api(f'/repos/{n2.NOOR}/rulesets/{identifier}', token)
               n2.require(rule['id'] == identifier, 'Ruleset identity mismatch')
-              if identifier == 29144390:
+              if identifier in previous_windows:
                   n2.require(rule['enforcement'] == 'disabled', 'Previous N2 window still active')
           print('Authenticated public metadata, pinned patches and ruleset reads passed.')
           PY
