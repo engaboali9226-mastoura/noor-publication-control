@@ -1,0 +1,35 @@
+name: Qualify NOOR Q2 with publication closed
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/qualify-q2.yml'
+      - '.github/workflows/publish-q2.yml'
+      - 'publication/publish_q2.py'
+      - 'publication/test_publish_q2.py'
+permissions:
+  issues: read
+jobs:
+  qualify:
+    if: github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Fetch the exact PR test revision without credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=https
+          git init --quiet control
+          git -C control -c http.followRedirects=false fetch --quiet --depth=1 --no-tags \
+            https://github.com/engaboali9226-mastoura/noor-publication-control.git "$GITHUB_SHA"
+          git -C control -c core.hooksPath=/dev/null checkout --quiet --detach FETCH_HEAD
+          test "$(git -C control rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Test only Q2 publisher controls against synthetic fixtures
+        working-directory: control/publication
+        run: python3 -m unittest -v test_publish_q2
+      - name: Qualify the pinned candidate against live read-only metadata
+        working-directory: control/publication
+        env:
+          GH_READ_TOKEN: ${{ github.token }}
+        run: python3 publish_q2.py qualify
