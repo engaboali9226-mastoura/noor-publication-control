@@ -1,0 +1,182 @@
+name: Publish exact NOOR attestation candidate
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        required: true
+        type: choice
+        options: [issue, publish]
+      window_ruleset_id:
+        description: Approved new exact-ref creation ruleset ID
+        required: true
+        type: string
+permissions: {}
+concurrency:
+  group: noor-attestation-publication-${{ inputs.mode || 'review' }}
+  cancel-in-progress: false
+jobs:
+  issue:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.mode == 'issue' && github.actor == 'engaboali9226-mastoura' && github.triggering_actor == github.actor && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    permissions:
+      issues: read
+    timeout-minutes: 5
+    environment: dispatcher-bootstrap
+    steps:
+      - name: Fetch the exact control revision without credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=https
+          git init --quiet control
+          git -C control -c http.followRedirects=false fetch --quiet --depth=1 --no-tags \
+            https://github.com/engaboali9226-mastoura/noor-publication-control.git "$GITHUB_SHA"
+          git -C control -c core.hooksPath=/dev/null checkout --quiet --detach FETCH_HEAD
+          test "$(git -C control rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Refuse unverified workflow permission authority before issuing any app token
+        env:
+          GH_READ_TOKEN: ${{ github.token }}
+        run: python3 control/publication/publish_attestation.py permission-preflight
+      - name: Issue dispatcher token for control only
+        id: dispatcher
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+        with:
+          skip-token-revoke: false
+          client-id: Iv23li0EBIvBw69S8lgW
+          private-key: ${{ secrets.DISPATCHER_APP_PRIVATE_KEY }}
+          owner: engaboali9226-mastoura
+          repositories: noor-publication-control
+          permission-actions: write
+      - name: Request an independently approved publisher run
+        env:
+          WINDOW_RULESET_ID: ${{ inputs.window_ruleset_id }}
+          DISPATCH_TOKEN: ${{ steps.dispatcher.outputs.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$WINDOW_RULESET_ID" =~ ^[1-9][0-9]*$ ]]
+          body=$(jq -cn --arg window "$WINDOW_RULESET_ID" '{ref:"main",inputs:{mode:"publish",window_ruleset_id:$window}}')
+          curl --fail --silent --show-error --max-time 30 --output /dev/null \
+            -X POST -H "Authorization: Bearer $DISPATCH_TOKEN" -H 'Content-Type: application/json' \
+            --data "$body" https://api.github.com/repos/engaboali9226-mastoura/noor-publication-control/actions/workflows/publish-attestation.yml/dispatches
+          echo "Requested protected attestation preflight; issuer=$GITHUB_RUN_ID"
+  preflight:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.mode == 'publish' && github.actor == 'noor-workflow-dispatcher[bot]' && github.triggering_actor == github.actor && github.run_attempt == 1
+    runs-on: macos-15-intel
+    permissions:
+      issues: read
+    timeout-minutes: 8
+    outputs:
+      manifest: ${{ steps.manifest.outputs.manifest }}
+    steps:
+      - name: Fetch only the pinned control revision
+        shell: bash
+        run: |
+          set -euo pipefail
+          export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=https
+          git init --quiet control
+          git -C control -c http.followRedirects=false fetch --quiet --depth=1 --no-tags \
+            https://github.com/engaboali9226-mastoura/noor-publication-control.git "$GITHUB_SHA"
+          git -C control -c core.hooksPath=/dev/null checkout --quiet --detach FETCH_HEAD
+          test "$(git -C control rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Reconstruct exact candidate and bind this run with read-only API access
+        id: manifest
+        env:
+          WINDOW_RULESET_ID: ${{ inputs.window_ruleset_id }}
+          GH_READ_TOKEN: ${{ github.token }}
+        run: python3 control/publication/publish_attestation.py prepare
+  publish:
+    needs: preflight
+    runs-on: macos-15-intel
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      issues: read
+    environment: noor-publication
+    steps:
+      - name: Fetch only the pinned control revision
+        shell: bash
+        run: |
+          set -euo pipefail
+          export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=https
+          git init --quiet control
+          git -C control -c http.followRedirects=false fetch --quiet --depth=1 --no-tags \
+            https://github.com/engaboali9226-mastoura/noor-publication-control.git "$GITHUB_SHA"
+          git -C control -c core.hooksPath=/dev/null checkout --quiet --detach FETCH_HEAD
+          test "$(git -C control rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Verify exact administrative authority and owner manifest approval before app tokens
+        env:
+          GH_READ_TOKEN: ${{ github.token }}
+          NOOR_MANIFEST: ${{ needs.preflight.outputs.manifest }}
+          WINDOW_RULESET_ID: ${{ inputs.window_ruleset_id }}
+        run: python3 control/publication/publish_attestation.py authorize
+      - name: Compare both stored keys against registered public fingerprints
+        env:
+          PUBLISHER_KEY: ${{ secrets.NOOR_PUBLISHER_APP_PRIVATE_KEY }}
+          LEDGER_KEY: ${{ secrets.NOOR_LEDGER_APP_PRIVATE_KEY }}
+          PUBLISHER_FINGERPRINT: ${{ vars.NOOR_PUBLISHER_APP_KEY_FINGERPRINT }}
+          LEDGER_FINGERPRINT: ${{ vars.NOOR_LEDGER_APP_KEY_FINGERPRINT }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          match_key() {
+            local label=$1 key=$2 expected=$3 actual
+            [[ "$expected" =~ ^[A-Za-z0-9+/]{43}=$ ]]
+            actual=$(printf '%s' "$key" | openssl rsa -pubout -outform DER 2>/dev/null | openssl sha256 -binary | openssl base64 -A)
+            [[ "$actual" == "$expected" ]] || { echo "$label fingerprint mismatch" >&2; return 1; }
+            echo "$label fingerprint matches"
+          }
+          [[ "$PUBLISHER_FINGERPRINT" != "$LEDGER_FINGERPRINT" ]]
+          match_key Publisher "$PUBLISHER_KEY" "$PUBLISHER_FINGERPRINT"
+          match_key Ledger "$LEDGER_KEY" "$LEDGER_FINGERPRINT"
+      - name: Issue publisher token restricted to NOOR and the two approved permissions
+        id: publisher
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+        with:
+          skip-token-revoke: false
+          client-id: ${{ vars.NOOR_PUBLISHER_APP_CLIENT_ID }}
+          private-key: ${{ secrets.NOOR_PUBLISHER_APP_PRIVATE_KEY }}
+          owner: engaboali9226-mastoura
+          repositories: noor-platform
+          permission-contents: write
+          permission-workflows: write
+      - name: Issue writer token restricted to the ledger
+        id: writer
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+        with:
+          skip-token-revoke: false
+          client-id: ${{ vars.NOOR_LEDGER_APP_CLIENT_ID }}
+          private-key: ${{ secrets.NOOR_LEDGER_APP_PRIVATE_KEY }}
+          owner: engaboali9226-mastoura
+          repositories: noor-publication-ledger
+          permission-contents: write
+      - name: Verify app and installation identity and token repository bounds
+        env:
+          PUBLISHER_SLUG: ${{ steps.publisher.outputs.app-slug }}
+          PUBLISHER_INSTALLATION: ${{ steps.publisher.outputs.installation-id }}
+          PUBLISHER_TOKEN: ${{ steps.publisher.outputs.token }}
+          WRITER_SLUG: ${{ steps.writer.outputs.app-slug }}
+          WRITER_INSTALLATION: ${{ steps.writer.outputs.installation-id }}
+          LEDGER_TOKEN: ${{ steps.writer.outputs.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$PUBLISHER_SLUG:$PUBLISHER_INSTALLATION" = 'noor-policy-v6-publisher:190873420'
+          test "$WRITER_SLUG:$WRITER_INSTALLATION" = 'noor-authorization-ledger-writer:190875656'
+          one_repo() {
+            curl --fail --silent --show-error --max-time 30 -H "Authorization: Bearer $1" \
+              'https://api.github.com/installation/repositories?per_page=100' |
+              jq -e --arg full_name "$2" '.total_count == 1 and [.repositories[].full_name] == [$full_name]' >/dev/null
+            echo "Confirmed sole repository: $2"
+          }
+          one_repo "$PUBLISHER_TOKEN" engaboali9226-mastoura/noor-platform
+          one_repo "$LEDGER_TOKEN" engaboali9226-mastoura/noor-publication-ledger
+      - name: Reserve once and execute one Policy-v6 publication
+        env:
+          GH_READ_TOKEN: ${{ github.token }}
+          NOOR_MANIFEST: ${{ needs.preflight.outputs.manifest }}
+          WINDOW_RULESET_ID: ${{ inputs.window_ruleset_id }}
+          NOOR_PUBLISHER_APP_ID: ${{ vars.NOOR_PUBLISHER_APP_ID }}
+          PUBLISHER_TOKEN: ${{ steps.publisher.outputs.token }}
+          LEDGER_TOKEN: ${{ steps.writer.outputs.token }}
+        run: python3 control/publication/publish_attestation.py publish

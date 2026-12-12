@@ -1,0 +1,35 @@
+name: Qualify NOOR attestation with publication closed
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/qualify-attestation.yml'
+      - '.github/workflows/publish-attestation.yml'
+      - 'publication/publish_attestation.py'
+      - 'publication/test_publish_attestation.py'
+permissions:
+  issues: read
+jobs:
+  qualify:
+    if: github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Fetch the exact PR test revision without credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=https
+          git init --quiet control
+          git -C control -c http.followRedirects=false fetch --quiet --depth=1 --no-tags \
+            https://github.com/engaboali9226-mastoura/noor-publication-control.git "$GITHUB_SHA"
+          git -C control -c core.hooksPath=/dev/null checkout --quiet --detach FETCH_HEAD
+          test "$(git -C control rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Test publisher controls against synthetic fixtures only
+        working-directory: control/publication
+        run: python3 -m unittest -v test_publish_attestation
+      - name: Reconstruct the exact candidate and qualify closed-window metadata
+        working-directory: control/publication
+        env:
+          GH_READ_TOKEN: ${{ github.token }}
+        run: python3 publish_attestation.py qualify
