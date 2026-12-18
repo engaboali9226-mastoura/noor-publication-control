@@ -1,3 +1,5 @@
+from copy import deepcopy
+import json
 import os
 from pathlib import Path
 import tempfile
@@ -103,38 +105,231 @@ class PublicationIntegration(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 e1.ensure_no_drift(refs)
 
-    def test_window_attestation_rejects_drift_without_admin_token(self):
-        def rule(identifier, include, exclude, rule_type="creation"):
-            return {"id": identifier, "enforcement": "active", "target": "branch",
-                    "created_at": "2026-12-09T03:00:00.000+03:00",
-                    "updated_at": "2026-12-09T03:00:00.000+03:00",
-                    "conditions": {"ref_name": {"include": include, "exclude": exclude}},
-                    "rules": [{"type": rule_type}]}
+    def test_window_attestation_with_all_current_rule_shapes(self):
+        # Read-only projection of the four pinned permanent rules and closed guard.
+        fixtures = json.loads("""
+        [
+          {
+            "id": 28850487,
+            "target": "branch",
+            "enforcement": "active",
+            "conditions": {
+              "ref_name": {
+                "exclude": [
+                  "refs/heads/review/r386-supabase-integration",
+                  "refs/heads/refs/heads/work/save-reliability",
+                  "refs/heads/work/save-reliability",
+                  "refs/heads/work/r410-durable-save",
+                  "refs/heads/work/r410-durable-save-clean",
+                  "refs/heads/work/n2-ci-recovery-20261213"
+                ],
+                "include": [
+                  "~ALL"
+                ]
+              }
+            },
+            "rules": [
+              {
+                "type": "creation"
+              }
+            ],
+            "bypass_actors": [],
+            "created_at": "2026-12-06T07:48:10.100+03:00",
+            "updated_at": "2026-12-14T16:40:31.438+03:00"
+          },
+          {
+            "id": 28172272,
+            "target": "branch",
+            "enforcement": "active",
+            "conditions": {
+              "ref_name": {
+                "exclude": [
+                  "refs/heads/review/r386-supabase-integration",
+                  "refs/heads/diagnostic/noor-session-failure",
+                  "refs/heads/product/noor-personal-mvp",
+                  "refs/heads/work/r410-durable-save-clean",
+                  "refs/heads/work/n2-ci-recovery-20261213"
+                ],
+                "include": [
+                  "~ALL"
+                ]
+              }
+            },
+            "rules": [
+              {
+                "type": "deletion"
+              },
+              {
+                "type": "update"
+              },
+              {
+                "type": "non_fast_forward"
+              }
+            ],
+            "bypass_actors": [],
+            "created_at": "2026-11-26T17:57:49.521+03:00",
+            "updated_at": "2026-12-14T17:53:10.988+03:00"
+          },
+          {
+            "id": 20030660,
+            "target": "branch",
+            "enforcement": "active",
+            "conditions": {
+              "ref_name": {
+                "exclude": [],
+                "include": [
+                  "refs/heads/main",
+                  "refs/heads/product/noor-personal-mvp"
+                ]
+              }
+            },
+            "rules": [
+              {
+                "type": "deletion"
+              },
+              {
+                "type": "non_fast_forward"
+              },
+              {
+                "type": "required_linear_history"
+              },
+              {
+                "type": "pull_request",
+                "parameters": {
+                  "required_approving_review_count": 0,
+                  "dismiss_stale_reviews_on_push": false,
+                  "required_reviewers": [],
+                  "require_code_owner_review": false,
+                  "require_last_push_approval": false,
+                  "required_review_thread_resolution": true,
+                  "require_extra_approval_for_unattributed_changes": true,
+                  "allowed_merge_methods": [
+                    "merge",
+                    "squash",
+                    "rebase"
+                  ]
+                }
+              },
+              {
+                "type": "required_status_checks",
+                "parameters": {
+                  "strict_required_status_checks_policy": true,
+                  "do_not_enforce_on_create": false,
+                  "required_status_checks": [
+                    {
+                      "context": "Architecture Validation",
+                      "integration_id": 15368
+                    }
+                  ]
+                }
+              }
+            ],
+            "bypass_actors": [],
+            "created_at": "2026-07-30T11:47:24.269+03:00",
+            "updated_at": "2026-11-26T17:48:50.520+03:00"
+          },
+          {
+            "id": 28172294,
+            "target": "tag",
+            "enforcement": "active",
+            "conditions": {
+              "ref_name": {
+                "exclude": [
+                  "refs/tags/refs/heads/diagnostic/noor-session-failure"
+                ],
+                "include": [
+                  "~ALL"
+                ]
+              }
+            },
+            "rules": [
+              {
+                "type": "deletion"
+              },
+              {
+                "type": "non_fast_forward"
+              },
+              {
+                "type": "creation"
+              },
+              {
+                "type": "update"
+              }
+            ],
+            "bypass_actors": [],
+            "created_at": "2026-11-26T17:58:11.358+03:00",
+            "updated_at": "2026-12-07T08:49:57.432+03:00"
+          },
+          {
+            "id": 28851109,
+            "target": "branch",
+            "enforcement": "active",
+            "conditions": {
+              "ref_name": {
+                "exclude": [],
+                "include": [
+                  "refs/heads/review/r386-supabase-integration"
+                ]
+              }
+            },
+            "rules": [
+              {
+                "type": "non_fast_forward"
+              },
+              {
+                "type": "deletion"
+              }
+            ],
+            "bypass_actors": [],
+            "created_at": "2026-12-06T08:06:36.442+03:00",
+            "updated_at": "2026-12-06T08:06:36.471+03:00"
+          }
+        ]
+        """)
+        guard, *protected = fixtures
+        guard["conditions"]["ref_name"]["exclude"].append(e1.DEST)
+        window = {"id": 10, "enforcement": "active", "target": "branch",
+                  "created_at": guard["updated_at"], "updated_at": guard["updated_at"],
+                  "conditions": {"ref_name": {"include": [e1.DEST], "exclude": []}},
+                  "rules": [{"type": "creation"}],
+                  "bypass_actors": [{"actor_id": e1.PUBLISHER_APP_ID,
+                                     "actor_type": "Integration", "bypass_mode": "always"}]}
+        snapshots = [guard, window, *protected]
+        self.assertEqual({rule["id"] for rule in protected}, set(e1.PROTECTED_RULE_DIGESTS))
+        with patch.object(e1, "api", side_effect=snapshots):
+            digest, deadline = e1.window_snapshot(10, "fixture")
+        self.assertEqual(deadline, e1.rule_epoch(window["created_at"]) + 3600)
+        contract = {**self.contract, "window_rules_sha256": digest, "expires_at": deadline}
+        with patch.object(e1, "api", side_effect=snapshots):
+            e1.verify_window(contract, "fixture", e1.PUBLISHER_APP_ID)
+        with patch.object(e1, "api", side_effect=snapshots), self.assertRaisesRegex(RuntimeError, "original window lifetime"):
+            e1.verify_window({**contract, "expires_at": deadline + 1}, "fixture", e1.PUBLISHER_APP_ID)
 
-        guard = rule(e1.GUARD_ID, ["~ALL"], sorted(e1.GUARD_EXCLUSIONS | {e1.DEST}))
-        window = rule(10, [e1.DEST], [])
-        freeze, production = rule(28172272, ["~ALL"], [], "update"), rule(20030660, [e1.PRODUCT], [], "pull_request")
-        rules = {x["id"]: e1.digest(e1.canonical({k: x[k] for k in e1.RULE_FIELDS}))
-                 for x in (freeze, production)}
-
-        with patch.object(e1, "PROTECTED_RULE_DIGESTS", rules):
-            with patch.object(e1, "api", side_effect=(guard, window, freeze, production)):
-                snapshot, deadline = e1.window_snapshot(10, "fixture")
-            self.assertEqual(deadline, e1.rule_epoch("2026-12-09T00:00:00Z") + 3600)
-            contract = {**self.contract, "window_rules_sha256": snapshot,
-                        "expires_at": deadline}
-            with patch.object(e1, "api", side_effect=(guard, window, freeze, production)):
-                e1.verify_window(contract, "fixture", e1.PUBLISHER_APP_ID)
-            with patch.object(e1, "api", side_effect=(guard, window, freeze, production)), self.assertRaisesRegex(RuntimeError, "original window lifetime"):
-                e1.verify_window({**contract, "expires_at": deadline + 1}, "fixture", e1.PUBLISHER_APP_ID)
-            broad = {"ref_name": {"include": ["refs/heads/pub/*"], "exclude": []}}
-            variants = ({**window, "conditions": broad}, {**window, "bypass_actors": []},
-                        {**window, "updated_at": "2026-12-09T00:00:01.000Z"})
-            for variant in variants:
-                with patch.object(e1, "api", side_effect=(guard, variant, freeze, production)), self.assertRaises(RuntimeError):
+        for index, fixture in enumerate(snapshots):
+            with self.subTest(rule=fixture["id"], mutation="wrong target"):
+                changed = deepcopy(snapshots)
+                changed[index]["target"] = "branch" if fixture["target"] == "tag" else "tag"
+                with patch.object(e1, "api", side_effect=changed), self.assertRaisesRegex(RuntimeError, "ruleset revision"):
                     e1.verify_window(contract, "fixture", e1.PUBLISHER_APP_ID)
-            with patch.object(e1, "api", side_effect=(guard, window, {**freeze, "rules": []}, production)), self.assertRaises(RuntimeError):
-                e1.verify_window(contract, "fixture", e1.PUBLISHER_APP_ID)
+
+        refused = (
+            (4, {"enforcement": "disabled"}, "ruleset revision"),
+            (4, {"id": 911}, "ruleset revision"),
+            (4, {"rules": []}, "protections or required CI drifted"),
+            (4, {"bypass_actors": window["bypass_actors"]}, "permanent-rule bypass"),
+            (1, {"conditions": {"ref_name": {"include": ["refs/heads/pub/*"], "exclude": []}}}, "exact ref"),
+            (1, {"bypass_actors": [{**window["bypass_actors"][0], "actor_id": 1}]}, "Wrong exception actor"),
+            (1, {"updated_at": "2026-12-18T19:57:12Z"}, "revision drifted"),
+        )
+        for index, replacement, error in refused:
+            with self.subTest(rule=snapshots[index]["id"], replacement=replacement):
+                changed = deepcopy(snapshots)
+                changed[index].update(replacement)
+                with patch.object(e1, "api", side_effect=changed), self.assertRaisesRegex(RuntimeError, error):
+                    e1.verify_window(contract, "fixture", e1.PUBLISHER_APP_ID)
+        missing = urllib.error.HTTPError(e1.API, 404, "Ruleset missing", {}, None)
+        with patch.object(e1, "api", side_effect=[*snapshots[:4], missing]), self.assertRaises(urllib.error.HTTPError):
+            e1.window_snapshot(10, "fixture")
 
     def test_pinned_hook_installer_invocation(self):
         repo = Path("/fixture")

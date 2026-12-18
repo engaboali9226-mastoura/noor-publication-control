@@ -41,6 +41,12 @@ PROTECTED_RULE_DIGESTS = {
     28172294: "9237f1d6e6e4433f5711952038f144addcac2b29613c0b327b442169aa30007e",
     28851109: "41b85ee563ff7f193ca566e515a444d3dd8e172f8f7c4f54b55328858277177a",
 }
+PROTECTED_RULE_TARGETS = {
+    28172272: "branch",
+    20030660: "branch",
+    28172294: "tag",
+    28851109: "branch",
+}
 RULE_FIELDS = ("id", "target", "enforcement", "conditions", "rules")
 GUARD_EXCLUSIONS = set(['refs/heads/review/r386-supabase-integration', 'refs/heads/refs/heads/work/save-reliability', 'refs/heads/work/save-reliability', 'refs/heads/work/r410-durable-save', 'refs/heads/work/r410-durable-save-clean', 'refs/heads/work/n2-ci-recovery-20261213'])
 LEDGER_BASE = "1e3e49a640bb9824e32288e6c3048036764551fc"
@@ -256,10 +262,12 @@ def window_snapshot(window_id, token):
     require(window_id not in HISTORICAL_WINDOWS, "Historical publication window is ineligible")
     ids = (GUARD_ID, window_id, *PROTECTED_RULE_DIGESTS)
     guard, window, *protected_rules = (api(f"/repos/{NOOR}/rulesets/{rule}", token) for rule in ids)
-    for evidence, identifier in zip((guard, window, *protected_rules), ids):
+    expected_targets = ("branch", "branch", *(PROTECTED_RULE_TARGETS[identifier]
+                                               for identifier in PROTECTED_RULE_DIGESTS))
+    for evidence, identifier, target in zip((guard, window, *protected_rules), ids, expected_targets):
         require(evidence["id"] == identifier and evidence["enforcement"] == "active"
-                and evidence["target"] == "branch",
-                "Missing active branch ruleset revision")
+                and evidence["target"] == target,
+                f"Missing active {target} ruleset revision for {identifier}")
         rule_epoch(evidence["updated_at"])
     guard_refs = guard["conditions"]["ref_name"]
     for permanent in (guard, *protected_rules):
