@@ -16,25 +16,28 @@ import urllib.request
 OWNER = "engaboali9226-mastoura"
 NOOR = f"{OWNER}/noor-platform"
 CONTROL = f"{OWNER}/noor-publication-control"
-QUALIFICATION_BASE = "b4cfa4a0f09e62630b64c288977d4fe2038515d7"
+QUALIFICATION_BASE = "108cb9be75cbd7cf4b152c045492714bd7dba383"
 LEDGER = f"{OWNER}/noor-publication-ledger"
 API = "https://api.github.com"
 REMOTE = f"https://github.com/{NOOR}.git"
 LEDGER_REMOTE = f"https://github.com/{LEDGER}.git"
 BASE = "95fb55eb8c93b75a3bf7094971da7e401987aa22"
-OBJECT = "7871f0c76d10834b4bee1f8fc9ebf96b4f223d57"
-TREE = "ed8492a1068f866f1ffa25f7e572ab85091a7863"
-DIFF = "9cdceae725be8c6163eb5de4e4171e5164d59332b17507f5df81919a743817c0"
-RAW_COMMIT_SHA256 = "30752a046e072879a4f15e99419e753c45b87ea1dd8cdaf6c802ae93e2b041c2"
+EXPECTED_REMOTE = "7871f0c76d10834b4bee1f8fc9ebf96b4f223d57"
+EXPECTED_REMOTE_TREE = "ed8492a1068f866f1ffa25f7e572ab85091a7863"
+OBJECT = "1650ba5273719cbd68b12677cf98f08fcec9a514"
+TREE = "af442705a307f56343e15d14e8dd09e0c899cbfc"
+DIFF = "a249a41a29069360f4d84b0b52d905dd451aee44a83e9339cbce85e35efd9b6f"
+RAW_COMMIT_SHA256 = "944560e73422c64ce6a04cd93cc1395a9a57988c64d464991a203bfbf74230dc"
 PRODUCT = "refs/heads/product/noor-personal-mvp"
 DEST = "refs/heads/pub/7871f0c76d10"
 SOURCE = "refs/heads/local/e1"
-OP = "CREATE_NON_PROTECTED_BRANCH_EXACT_OBJECT"
+OP = "UPDATE_NON_PROTECTED_BRANCH_FAST_FORWARD"
 BOT = "noor-workflow-dispatcher[bot]"
 ENV_ID = 30134858517
 OWNER_ID = 292347489
 PUBLISHER_APP_ID = 6133944
 GUARD_ID = 28850487
+FREEZE_ID = 28172272
 PROTECTED_RULE_DIGESTS = {
     28172272: "2abe0083d1a63591ebf0ae1c0c47a3f87e65dcd35189b5619a85fc2a09b1a518",
     20030660: "348e665d4c465ea4d5d89d6d809563df2f5d3c19deea6c55586af7bd5ddb0de7",
@@ -49,35 +52,24 @@ PROTECTED_RULE_TARGETS = {
 }
 RULE_FIELDS = ("id", "target", "enforcement", "conditions", "rules")
 GUARD_EXCLUSIONS = set(['refs/heads/review/r386-supabase-integration', 'refs/heads/refs/heads/work/save-reliability', 'refs/heads/work/save-reliability', 'refs/heads/work/r410-durable-save', 'refs/heads/work/r410-durable-save-clean', 'refs/heads/work/n2-ci-recovery-20261213'])
-LEDGER_BASE = "1e3e49a640bb9824e32288e6c3048036764551fc"
-KEY = "e1-7871f0c76d10.json"
+LEDGER_BASE = "94e3cb6034eb48d4daf9f7cb85ccd63dabfceac7"
+KEY = "e1-ci-01-1650ba527371.json"
 RESERVATION = f"reservations/{KEY}"
 OUTCOME = f"outcomes/{KEY}"
 SCRIPT_PATH = "etc/noor-publication/scripts"
 HOOK_SHA256 = "879caada86842c9d55bd22eec1c5eea0991ea8a164d158f89db32f21940946ed"
-FIRST = "87fd72d94a85c87c7c443b482d16c7a44a870e67"
-FIRST_TREE = "c09581298304887fe0292b0264b6341aba162ac7"
-FIRST_DIFF = "d217020c243f6f5cd30ac7a9bf0de87e91ec0d758640bee71ecd3bf3e0464ee7"
-FIRST_RAW = "a0beca7ce8e11482a02d8de42718a0ea91c357be6883412cef5f6f84976b85ac"
-STEPS = (
-    (FIRST, BASE, FIRST_TREE, FIRST_DIFF, FIRST_RAW, (7850702875,7850704288,7850705646,7850706890)),
-    (OBJECT, FIRST, TREE, DIFF, RAW_COMMIT_SHA256, (7851096975,)),
-)
-PATHS = {
-    "apps/web/src/noor-personal-application-view.tsx",
-    "apps/web/tests/noor-civil-midnight-regression-r98.spec.ts",
-    "apps/web/tests/noor-day-boundary-regression.spec.ts",
-    "apps/web/tests/noor-personal-application-view.spec.ts",
-}
+TEST_PATH = "apps/web/tests/noor-r296-compact-reconnect.spec.ts"
 CONTRACT = {
     "target": NOOR, "repo_id": 1284723703, "base": BASE, "base_ref": PRODUCT,
-    "object": OBJECT, "tree": TREE, "first_object": FIRST, "first_tree": FIRST_TREE,
-    "first_raw_sha256": FIRST_RAW, "first_diff_sha256": FIRST_DIFF, "diff_sha256": DIFF, "ref": DEST,
-    "source_ref": SOURCE, "operation": OP, "expected_remote": "0" * 40,
+    "object": OBJECT, "tree": TREE, "expected_remote_tree": EXPECTED_REMOTE_TREE,
+    "diff_sha256": DIFF, "ref": DEST, "pull_request": 330,
+    "source_ref": SOURCE, "operation": OP, "expected_remote": EXPECTED_REMOTE,
     "raw_commit_sha256": RAW_COMMIT_SHA256, "policy_source": BASE, "review_environment": ENV_ID, "attempt": 1,
 }
-EVIDENCE_COMMENT = 7852124250
-HISTORICAL_WINDOWS = set([29354476, 29355101, 29355801, 29127735, 29129528, 29132401, 29147172, 29166704, 29144390, 29384935, 29423302, 29319210])
+EVIDENCE_COMMENT = 7854927668
+HISTORICAL_WINDOWS = {29354476, 29355101, 29355801, 29127735, 29129528, 29147172,
+                      29166704, 29144390, 29384935, 29423302, 29319210,
+                      29939189, 29939453, 29944052}
 
 
 def require(check, message):
@@ -142,13 +134,19 @@ def read_target(cwd):
 
 
 def ensure_no_drift(refs):
-    require(refs == {PRODUCT: BASE}, "Production base drifted or destination exists")
+    require(refs == {PRODUCT: BASE, DEST: EXPECTED_REMOTE}, "Product base or PR head drifted")
 
 
 def verify_target_metadata(read_token):
     repo = api(f"/repos/{NOOR}", read_token)
     require(repo["id"] == CONTRACT["repo_id"] and repo["full_name"] == NOOR
             and repo["clone_url"] == REMOTE and not repo["archived"], "Repository identity mismatch")
+    pr = api(f"/repos/{NOOR}/pulls/330", read_token)
+    require(pr["state"] == "open" and pr["draft"] and not pr["merged"]
+            and pr["head"]["repo"]["id"] == pr["base"]["repo"]["id"] == repo["id"]
+            and pr["head"]["sha"] == EXPECTED_REMOTE and pr["base"]["sha"] == BASE
+            and "refs/heads/" + pr["head"]["ref"] == DEST
+            and "refs/heads/" + pr["base"]["ref"] == PRODUCT, "PR #330 identity or state drifted")
 
 
 def issue_body(comment_id, read_token):
@@ -163,41 +161,30 @@ def blocks(text, kind):
 
 
 def read_evidence(read_token):
-    raws = blocks(issue_body(EVIDENCE_COMMENT, read_token), "text")
-    require(len(raws) == len(STEPS), "Missing exact raw objects")
-    records = []
-    for (obj, parent, tree, patch_hash, raw_hash, parts), raw in zip(STEPS, raws):
-        patch = b""
-        for part in parts:
-            body = blocks(issue_body(part, read_token), "diff")
-            require(len(body) == 1, "Missing exact patch part")
-            patch += body[0].encode()
-        commit = base64.b64decode(raw.rstrip("\n"), validate=True)
-        require(digest(patch) == patch_hash, "Pinned patch input changed")
-        require(digest(commit) == raw_hash, "Pinned raw commit input changed")
-        records.append((obj, parent, tree, patch, commit))
-    return records
+    body = issue_body(EVIDENCE_COMMENT, read_token)
+    patches, raws = blocks(body, "diff"), blocks(body, "text")
+    require(len(patches) == len(raws) == 1, "Missing exact correction evidence")
+    patch = patches[0].encode()
+    raw = base64.b64decode(raws[0].rstrip("\n"), validate=True)
+    require(digest(patch) == DIFF and digest(raw) == RAW_COMMIT_SHA256, "Pinned correction evidence changed")
+    return patch, raw
 
 
-def reconstruct(repo, records):
-    require(len(records) == 2, "Incomplete candidate chain")
-    for record, pinned in zip(records, STEPS):
-        obj, parent, tree, patch, raw = record
-        require((obj, parent, tree) == pinned[:3], "Unpinned object tuple")
-        require(digest(patch) == pinned[3] and digest(raw) == pinned[4], "Unpinned reconstruction bytes")
-        headers = raw.split(b"\n\n", 1)[0].splitlines()
-        require(len(headers) == 4 and headers[:2] == [f"tree {tree}".encode(), f"parent {parent}".encode()]
-                and headers[2].startswith(b"author Codex <codex@users.noreply.github.com> ")
-                and headers[3].startswith(b"committer Codex <codex@users.noreply.github.com> "),
-                "Unexpected candidate ancestry or identity")
-        git(repo, "apply", "--cached", "--check", "-", data=patch)
-        git(repo, "apply", "--cached", "-", data=patch)
-        require(git(repo, "write-tree").decode().strip() == tree, "Candidate tree drift")
-        actual = git(repo, "hash-object", "-t", "commit", "-w", "--stdin", data=raw).decode().strip()
-        require(actual == obj and git(repo, "cat-file", "commit", obj) == raw, "Candidate object drift")
-        git(repo, "diff", "--check", parent, obj)
-    names = git(repo, "diff", "--name-only", BASE, OBJECT).decode().splitlines()
-    require(len(names) == len(PATHS) and set(names) == PATHS, "Candidate scope drift")
+def reconstruct(repo, patch, raw):
+    require(digest(patch) == DIFF and digest(raw) == RAW_COMMIT_SHA256, "Unpinned reconstruction bytes")
+    headers = raw.split(b"\n\n", 1)[0].splitlines()
+    require(len(headers) == 4 and headers[:2] == [f"tree {TREE}".encode(), f"parent {EXPECTED_REMOTE}".encode()]
+            and headers[2].startswith(b"author Codex <codex@users.noreply.github.com> ")
+            and headers[3].startswith(b"committer Codex <codex@users.noreply.github.com> "),
+            "Unexpected candidate ancestry or identity")
+    git(repo, "apply", "--cached", "--check", "-", data=patch)
+    git(repo, "apply", "--cached", "-", data=patch)
+    require(git(repo, "write-tree").decode().strip() == TREE, "Candidate tree drift")
+    actual = git(repo, "hash-object", "-t", "commit", "-w", "--stdin", data=raw).decode().strip()
+    require(actual == OBJECT and git(repo, "cat-file", "commit", OBJECT) == raw, "Candidate object drift")
+    require(git(repo, "diff", "--name-only", EXPECTED_REMOTE, OBJECT).decode().splitlines() == [TEST_PATH],
+            "Correction touches a path outside R296")
+    git(repo, "diff", "--check", EXPECTED_REMOTE, OBJECT)
 
 
 def checkout_candidate(root, read_token):
@@ -206,10 +193,11 @@ def checkout_candidate(root, read_token):
     git(repo, "init", "--quiet")
     git(repo, "remote", "add", "origin", REMOTE)
     git(repo, "remote", "set-url", "--push", "origin", "no_push://noor-personal-dev")
-    git(repo, "fetch", "--quiet", "--depth=1", "--no-tags", "origin", BASE)
-    require(git(repo, "rev-parse", "FETCH_HEAD").decode().strip() == BASE, "Fetched wrong base")
-    git(repo, "checkout", "--quiet", "--detach", BASE)
-    reconstruct(repo, read_evidence(read_token))
+    git(repo, "fetch", "--quiet", "--depth=1", "--no-tags", "origin", BASE, EXPECTED_REMOTE)
+    require(git(repo, "rev-parse", EXPECTED_REMOTE + "^{tree}").decode().strip() == EXPECTED_REMOTE_TREE,
+            "Fetched wrong PR head tree")
+    git(repo, "checkout", "--quiet", "--detach", EXPECTED_REMOTE)
+    reconstruct(repo, *read_evidence(read_token))
     git(repo, "reset", "--quiet", "--mixed", BASE)
     git(repo, "update-ref", SOURCE, OBJECT)
     return repo
@@ -237,7 +225,7 @@ def manifest(window, run_id, control_sha, nonce, expiry, rules_digest):
 
 
 def approval_text(contract):
-    return f"APPROVE NOOR E1 {digest(canonical(contract))} PUBLISHER-ONLY {PUBLISHER_APP_ID}"
+    return f"APPROVE NOOR E1-CI-01 {digest(canonical(contract))} PUBLISHER-ONLY {PUBLISHER_APP_ID}"
 
 
 def verify_approval(contract, history, now):
@@ -260,43 +248,55 @@ def rule_epoch(value):
 
 def window_snapshot(window_id, token):
     require(window_id not in HISTORICAL_WINDOWS, "Historical publication window is ineligible")
-    ids = (GUARD_ID, window_id, *PROTECTED_RULE_DIGESTS)
-    guard, window, *protected_rules = (api(f"/repos/{NOOR}/rulesets/{rule}", token) for rule in ids)
-    expected_targets = ("branch", "branch", *(PROTECTED_RULE_TARGETS[identifier]
-                                               for identifier in PROTECTED_RULE_DIGESTS))
-    for evidence, identifier, target in zip((guard, window, *protected_rules), ids, expected_targets):
+    rules = api(f"/repos/{NOOR}/rulesets?per_page=100", token)
+    permanent_ids = {GUARD_ID, *PROTECTED_RULE_DIGESTS}
+    active_ids = {rule["id"] for rule in rules if rule["enforcement"] != "disabled"}
+    integrity_ids = active_ids - permanent_ids - {window_id}
+    require(len(rules) < 100 and permanent_ids | {window_id} <= active_ids and len(integrity_ids) == 1
+            and not integrity_ids.intersection(HISTORICAL_WINDOWS), "Unexpected update window ruleset inventory")
+    integrity_id = next(iter(integrity_ids))
+    ids = (GUARD_ID, window_id, integrity_id, *PROTECTED_RULE_DIGESTS)
+    guard, window, integrity, *protected_rules = (api(f"/repos/{NOOR}/rulesets/{rule}", token) for rule in ids)
+    expected_targets = ("branch", "branch", "branch", *(PROTECTED_RULE_TARGETS[identifier]
+                                                        for identifier in PROTECTED_RULE_DIGESTS))
+    for evidence, identifier, target in zip((guard, window, integrity, *protected_rules), ids, expected_targets):
         require(evidence["id"] == identifier and evidence["enforcement"] == "active"
-                and evidence["target"] == target,
-                f"Missing active {target} ruleset revision for {identifier}")
+                and evidence["target"] == target, f"Missing active {target} ruleset revision for {identifier}")
         rule_epoch(evidence["updated_at"])
-    guard_refs = guard["conditions"]["ref_name"]
-    for permanent in (guard, *protected_rules):
+    for permanent in (guard, integrity, *protected_rules):
         require(permanent.get("bypass_actors", []) == [], "Unexpected permanent-rule bypass")
-    require(guard_refs["include"] == ["~ALL"]
-            and set(guard_refs["exclude"]) == GUARD_EXCLUSIONS | {DEST}
-            and len(guard_refs["exclude"]) == len(GUARD_EXCLUSIONS) + 1
-            and [rule["type"] for rule in guard["rules"]] == ["creation"],
-            "Creation guard did not expose only the approved exact-ref exception")
-    require(window["conditions"]["ref_name"] == {"include": [DEST], "exclude": []}
-            and [rule["type"] for rule in window["rules"]] == ["creation"],
-            "Window does not restrict the exact ref")
+    guard_refs = guard["conditions"]["ref_name"]
+    require(guard_refs["include"] == ["~ALL"] and sorted(guard_refs["exclude"]) == sorted(GUARD_EXCLUSIONS)
+            and guard["rules"] == [{"type": "creation"}], "Creation guard is not closed")
+    exact_ref = {"include": [DEST], "exclude": []}
+    require(window["conditions"]["ref_name"] == exact_ref and window["rules"] == [{"type": "update"}],
+            "Window does not restrict only updates to the exact ref")
+    require(integrity["conditions"]["ref_name"] == exact_ref
+            and sorted(integrity["rules"], key=lambda rule: rule["type"])
+            == [{"type": "deletion"}, {"type": "non_fast_forward"}],
+            "Companion does not block deletion and non-fast-forward updates")
     expected_actor = {"actor_id": PUBLISHER_APP_ID, "actor_type": "Integration", "bypass_mode": "always"}
     if "bypass_actors" in window:
         require(window["bypass_actors"] == [expected_actor], "Wrong exception actor")
-    # The owner's exact review attests to the admin-only actor list. The app has no Administration scope.
+    # The owner must inspect both actor lists in the admin UI. The App's read view may omit them.
+    freeze = next(rule for rule in protected_rules if rule["id"] == FREEZE_ID)
     for protected in protected_rules:
-        projection = {k: protected[k] for k in RULE_FIELDS}
+        projection = {key: protected[key] for key in RULE_FIELDS}
+        if protected["id"] == FREEZE_ID:
+            condition = protected["conditions"]["ref_name"]
+            require(condition["exclude"].count(DEST) == 1, "Expected one exact freeze exclusion")
+            projection["conditions"] = {"ref_name": {**condition, "exclude": [
+                ref for ref in condition["exclude"] if ref != DEST
+            ]}}
         require(digest(canonical(projection)) == PROTECTED_RULE_DIGESTS[protected["id"]],
                 "Frozen protections or required CI drifted")
-    # Start the maximum lifetime no later than creation of this temporary
-    # rule or the guard change, not the later preflight time.
     created = rule_epoch(window["created_at"])
-    guard_updated = rule_epoch(guard["updated_at"])
-    require(created <= guard_updated, "Window must exist before the guard exception")
-    deadline = min(created, guard_updated) + 3600
-    revision = digest(canonical([{k: evidence[k] for k in (*RULE_FIELDS, "created_at", "updated_at")}
-                                 for evidence in (guard, window, *protected_rules)]))
-    return revision, deadline
+    freeze_updated = rule_epoch(freeze["updated_at"])
+    require(max(created, rule_epoch(integrity["created_at"])) <= freeze_updated,
+            "Both exact rules must precede the freeze exception")
+    revision = digest(canonical([{key: evidence[key] for key in (*RULE_FIELDS, "created_at", "updated_at")}
+                                 for evidence in (guard, window, integrity, *protected_rules)]))
+    return revision, created + 3600
 
 
 def verify_window(contract, publisher_token, app_id):
@@ -407,8 +407,8 @@ def publish(contract, read_token, publisher_token, writer_token, publisher_app_i
         scripts = repo / SCRIPT_PATH
         install_policy(repo)
         run([str(scripts / "generate-gate.sh"), "--operation", OP, "--source-ref", SOURCE,
-             "--source-object", OBJECT, "--destination-ref", DEST, "--required-remote-object", "0" * 40,
-             "--authority-id", f"E1-RUN-{run_id}", "--nonce", contract["nonce"],
+             "--source-object", OBJECT, "--destination-ref", DEST, "--required-remote-object", EXPECTED_REMOTE,
+             "--authority-id", f"E1-CI-01-RUN-{run_id}", "--nonce", contract["nonce"],
              "--expires-at", str(contract["expires_at"])], repo)
         ledger = root / "ledger"
         ledger.mkdir()
@@ -508,7 +508,7 @@ def main():
         with open(os.environ["GITHUB_OUTPUT"], "ab") as out:
             out.write(b"manifest=" + canonical(contract) + b"\n")
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
-            summary.write("Verify the Publisher-only exception in admin GitHub Settings and compare the exact manifest. Paste this string in the GitHub environment approval comment after verifying both.\n\n")
+            summary.write("Verify the Publisher-only update rule, the exact freeze exclusion and the no-bypass deletion/force-push companion in admin GitHub Settings. Compare the exact manifest. Paste this string in the GitHub environment approval comment after verifying both.\n\n")
             summary.write(approval_text(contract) + "\n\n    " + canonical(contract).decode() + "\n")
     elif sys.argv[1] in ("authorize", "publish"):
         contract = json.loads(os.environ["NOOR_MANIFEST"])

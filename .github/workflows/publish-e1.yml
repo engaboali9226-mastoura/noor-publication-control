@@ -1,4 +1,4 @@
-name: Publish exact NOOR E1 candidate
+name: Publish exact NOOR E1-CI-01 correction
 on:
   workflow_dispatch:
     inputs:
@@ -7,7 +7,7 @@ on:
         type: choice
         options: [issue, publish]
       window_ruleset_id:
-        description: Approved exact-ref creation ruleset ID
+        description: Approved exact-ref update ruleset ID
         required: true
         type: string
 permissions: {}
@@ -49,6 +49,7 @@ jobs:
     runs-on: macos-15-intel
     permissions:
       issues: read
+      pull-requests: read
     timeout-minutes: 8
     outputs:
       manifest: ${{ steps.manifest.outputs.manifest }}
@@ -76,6 +77,7 @@ jobs:
     permissions:
       actions: read
       issues: read
+      pull-requests: read
     environment: noor-publication
     steps:
       - name: Fetch only the pinned control revision

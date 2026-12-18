@@ -50,33 +50,27 @@ class PublicationIntegration(unittest.TestCase):
             self.assertEqual(request.full_url, e1.API + path)
             self.assertEqual(request.get_method(), "GET")
 
-    def test_evidence_binds_each_patch_and_raw_object(self):
+    def test_evidence_binds_patch_and_raw_object(self):
         import base64
-        patches = (b"first patch\n", b"second patch\n")
-        raws = (b"first raw\n", b"second raw\n")
-        steps = tuple((*step[:3], e1.digest(patches[i]), e1.digest(raws[i]), (100+i,))
-                      for i, step in enumerate(e1.STEPS))
-        bodies = {e1.EVIDENCE_COMMENT: "\n".join(
-            "```text\n" + base64.b64encode(raw).decode() + "\n```" for raw in raws)}
-        bodies.update({100+i: "```diff\n"+patch.decode()+"```" for i,patch in enumerate(patches)})
-        with patch.object(e1,"STEPS",steps), patch.object(e1,"issue_body",side_effect=lambda key,_:bodies[key]):
-            self.assertEqual(e1.read_evidence("fixture"),
-                             [(*step[:3],patch,raw) for step,patch,raw in zip(steps,patches,raws)])
-            for key in (100,101,e1.EVIDENCE_COMMENT):
-                original=bodies[key]
-                bodies[key]=original.replace("patch","drift") if key<102 else original.replace("Zm", "Ym", 1)
-                with self.assertRaises((RuntimeError,ValueError)):
+        patch_bytes, raw = b"correction patch\n", b"correction object\n"
+        body = ("```diff\n" + patch_bytes.decode() + "```\n\n"
+                + "```text\n" + base64.b64encode(raw).decode() + "\n```")
+        with patch.object(e1, "DIFF", e1.digest(patch_bytes)), patch.object(e1, "RAW_COMMIT_SHA256", e1.digest(raw)):
+            with patch.object(e1, "issue_body", return_value=body):
+                self.assertEqual(e1.read_evidence("fixture"), (patch_bytes, raw))
+            for malformed in (body.replace("patch", "drift"), body.replace("Y29y", "Z29y"), body + "\n" + body):
+                with patch.object(e1, "issue_body", return_value=malformed), self.assertRaises(RuntimeError):
                     e1.read_evidence("fixture")
-                bodies[key]=original
 
-    def test_reconstruction_rejects_wrong_object_tree_parent_and_patch_before_git(self):
-        pinned=e1.STEPS[0]
-        for index in range(5):
-            row=[*pinned[:3],b"untrusted patch",b"untrusted raw"]
-            row[index]="wrong" if index<3 else b"wrong"
-            with patch.object(e1,"git") as git, self.assertRaises(RuntimeError):
-                e1.reconstruct(Path("/fixture"),[row,row])
-            git.assert_not_called()
+    def test_reconstruction_rejects_wrong_bytes_and_parent_before_git(self):
+        patch_bytes = b"pinned patch"
+        for parent in (e1.EXPECTED_REMOTE, "a" * 40):
+            raw = f"tree {e1.TREE}\nparent {parent}\nauthor Codex <codex@users.noreply.github.com> 0 +0000\ncommitter Codex <codex@users.noreply.github.com> 0 +0000\n\nFixture\n".encode()
+            with patch.object(e1, "DIFF", e1.digest(patch_bytes)), patch.object(e1, "RAW_COMMIT_SHA256", e1.digest(raw)), patch.object(e1, "git") as git:
+                invalid_patch = b"wrong bytes" if parent == e1.EXPECTED_REMOTE else patch_bytes
+                with self.assertRaises(RuntimeError):
+                    e1.reconstruct(Path("/fixture"), invalid_patch, raw)
+                git.assert_not_called()
 
     def test_historical_window_rejected_before_any_ruleset_reads(self):
         for identifier in e1.HISTORICAL_WINDOWS:
@@ -100,10 +94,24 @@ class PublicationIntegration(unittest.TestCase):
             e1.verify_approval(self.contract, [self.review], 1800)
 
     def test_destination_or_source_drift_blocks_publication(self):
-        e1.ensure_no_drift({e1.PRODUCT: e1.BASE})
-        for refs in ({}, {e1.PRODUCT: "f" * 40}, {e1.PRODUCT: e1.BASE, e1.DEST: e1.OBJECT}):
+        e1.ensure_no_drift({e1.PRODUCT: e1.BASE, e1.DEST: e1.EXPECTED_REMOTE})
+        for refs in ({}, {e1.PRODUCT: e1.BASE}, {e1.PRODUCT: "f" * 40, e1.DEST: e1.EXPECTED_REMOTE}, {e1.PRODUCT: e1.BASE, e1.DEST: e1.OBJECT}):
             with self.assertRaises(RuntimeError):
                 e1.ensure_no_drift(refs)
+
+    def test_pr_identity_requires_open_draft_on_original_exact_head(self):
+        repo = {"id": e1.CONTRACT["repo_id"], "full_name": e1.NOOR, "clone_url": e1.REMOTE, "archived": False}
+        pull = {"state": "open", "draft": True, "merged": False,
+                "head": {"repo": repo, "sha": e1.EXPECTED_REMOTE, "ref": e1.DEST.removeprefix("refs/heads/")},
+                "base": {"repo": repo, "sha": e1.BASE, "ref": e1.PRODUCT.removeprefix("refs/heads/")}}
+        with patch.object(e1, "api", side_effect=[repo, pull]):
+            e1.verify_target_metadata("fixture")
+        for drift in ({"draft": False}, {"merged": True},
+                      {"head": {**pull["head"], "sha": e1.OBJECT}},
+                      {"base": {**pull["base"], "ref": "main"}}):
+            with patch.object(e1, "api", side_effect=[repo, {**pull, **drift}]), self.assertRaisesRegex(
+                    RuntimeError, "PR #330 identity or state drifted"):
+                e1.verify_target_metadata("fixture")
 
     def test_window_attestation_with_all_current_rule_shapes(self):
         # Read-only projection of the four pinned permanent rules and closed guard.
@@ -287,32 +295,48 @@ class PublicationIntegration(unittest.TestCase):
         ]
         """)
         guard, *protected = fixtures
-        guard["conditions"]["ref_name"]["exclude"].append(e1.DEST)
+        freeze = next(rule for rule in protected if rule["id"] == e1.FREEZE_ID)
+        freeze["conditions"]["ref_name"]["exclude"].append(e1.DEST)
         window = {"id": 10, "enforcement": "active", "target": "branch",
                   "created_at": guard["updated_at"], "updated_at": guard["updated_at"],
                   "conditions": {"ref_name": {"include": [e1.DEST], "exclude": []}},
-                  "rules": [{"type": "creation"}],
+                  "rules": [{"type": "update"}],
                   "bypass_actors": [{"actor_id": e1.PUBLISHER_APP_ID,
                                      "actor_type": "Integration", "bypass_mode": "always"}]}
-        snapshots = [guard, window, *protected]
+        companion = {**window, "id": 11, "rules": [{"type": "deletion"}, {"type": "non_fast_forward"}],
+                     "bypass_actors": []}
+        snapshots = [guard, window, *protected, companion]
+
+        def read(rules):
+            inventory = [{"id": rule["id"], "enforcement": rule["enforcement"]} for rule in snapshots]
+            return [inventory, rules[0], rules[1], rules[-1], *rules[2:-1]]
+
         self.assertEqual({rule["id"] for rule in protected}, set(e1.PROTECTED_RULE_DIGESTS))
-        with patch.object(e1, "api", side_effect=snapshots):
+        with patch.object(e1, "api", side_effect=read(snapshots)):
             digest, deadline = e1.window_snapshot(10, "fixture")
         self.assertEqual(deadline, e1.rule_epoch(window["created_at"]) + 3600)
         contract = {**self.contract, "window_rules_sha256": digest, "expires_at": deadline}
-        with patch.object(e1, "api", side_effect=snapshots):
+        with patch.object(e1, "api", side_effect=read(snapshots)):
             e1.verify_window(contract, "fixture", e1.PUBLISHER_APP_ID)
-        with patch.object(e1, "api", side_effect=snapshots), self.assertRaisesRegex(RuntimeError, "original window lifetime"):
+        with patch.object(e1, "api", side_effect=read(snapshots)), self.assertRaisesRegex(RuntimeError, "original window lifetime"):
             e1.verify_window({**contract, "expires_at": deadline + 1}, "fixture", e1.PUBLISHER_APP_ID)
+        inventory = read(snapshots)[0]
+        for changed in (inventory[:-1], [*inventory, {"id": 12, "enforcement": "active"}]):
+            with patch.object(e1, "api", return_value=changed), self.assertRaisesRegex(RuntimeError, "ruleset inventory"):
+                e1.window_snapshot(10, "fixture")
 
         for index, fixture in enumerate(snapshots):
             with self.subTest(rule=fixture["id"], mutation="wrong target"):
                 changed = deepcopy(snapshots)
                 changed[index]["target"] = "branch" if fixture["target"] == "tag" else "tag"
-                with patch.object(e1, "api", side_effect=changed), self.assertRaisesRegex(RuntimeError, "ruleset revision"):
+                with patch.object(e1, "api", side_effect=read(changed)), self.assertRaisesRegex(RuntimeError, "ruleset revision"):
                     e1.verify_window(contract, "fixture", e1.PUBLISHER_APP_ID)
 
         refused = (
+            (0, {"conditions": {"ref_name": {"include": ["~ALL"], "exclude": [e1.DEST]}}}, "Creation guard"),
+            (2, {"conditions": {"ref_name": {"include": ["~ALL"], "exclude": []}}}, "exact freeze exclusion"),
+            (6, {"rules": [{"type": "deletion"}]}, "Companion"),
+            (6, {"bypass_actors": window["bypass_actors"]}, "permanent-rule bypass"),
             (4, {"enforcement": "disabled"}, "ruleset revision"),
             (4, {"id": 911}, "ruleset revision"),
             (4, {"rules": []}, "protections or required CI drifted"),
@@ -325,10 +349,10 @@ class PublicationIntegration(unittest.TestCase):
             with self.subTest(rule=snapshots[index]["id"], replacement=replacement):
                 changed = deepcopy(snapshots)
                 changed[index].update(replacement)
-                with patch.object(e1, "api", side_effect=changed), self.assertRaisesRegex(RuntimeError, error):
+                with patch.object(e1, "api", side_effect=read(changed)), self.assertRaisesRegex(RuntimeError, error):
                     e1.verify_window(contract, "fixture", e1.PUBLISHER_APP_ID)
         missing = urllib.error.HTTPError(e1.API, 404, "Ruleset missing", {}, None)
-        with patch.object(e1, "api", side_effect=[*snapshots[:4], missing]), self.assertRaises(urllib.error.HTTPError):
+        with patch.object(e1, "api", side_effect=[*read(snapshots)[:4], missing]), self.assertRaises(urllib.error.HTTPError):
             e1.window_snapshot(10, "fixture")
 
     def test_pinned_hook_installer_invocation(self):
