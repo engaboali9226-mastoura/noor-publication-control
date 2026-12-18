@@ -1,4 +1,4 @@
-name: Qualify NOOR E1 with publication closed
+name: Qualify NOOR E1-CI-01 with publication closed
 on:
   pull_request:
     branches: [main]
@@ -10,6 +10,7 @@ on:
 permissions:
   contents: read
   issues: read
+  pull-requests: read
 jobs:
   qualify:
     if: github.event.repository.private == false
