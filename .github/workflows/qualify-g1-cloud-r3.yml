@@ -1,0 +1,44 @@
+name: Qualify NOOR g1-cloud-r3 with publication closed
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    branches: [main]
+    paths:
+      - '.github/workflows/qualify-g1-cloud-r3.yml'
+      - '.github/workflows/publish-g1-cloud-r3.yml'
+      - 'publication/publish_g1_cloud_r3.py'
+      - 'publication/test_publish_g1_cloud_r3.py'
+permissions:
+  issues: read
+jobs:
+  qualify:
+    if: github.event.repository.private == false && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Fetch and verify the event's exact PR merge revision without credentials
+        env:
+          PR_NUMBER: ${{ github.event.number }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=https
+          [[ "$PR_NUMBER" =~ ^[1-9][0-9]*$ ]]
+          [[ "$GITHUB_REF" == "refs/pull/$PR_NUMBER/merge" ]]
+          git init --quiet control
+          git -C control -c http.followRedirects=false fetch --quiet --depth=1 --no-tags \
+            https://github.com/engaboali9226-mastoura/noor-publication-control.git "$GITHUB_REF"
+          test "$(git -C control rev-parse FETCH_HEAD)" = "$GITHUB_SHA"
+          parents=$(git -C control cat-file commit "$GITHUB_SHA" | sed -n '/^$/q; s/^parent //p')
+          test "$parents" = "$(printf '%s\n%s' "$PR_BASE_SHA" "$PR_HEAD_SHA")"
+          git -C control -c core.hooksPath=/dev/null checkout --quiet --detach "$GITHUB_SHA"
+      - name: Test publisher controls against synthetic fixtures only
+        working-directory: control/publication
+        run: python3 -m unittest -v test_publish_g1_cloud_r3
+      - name: Reconstruct the exact candidate and qualify closed-window metadata
+        working-directory: control/publication
+        env:
+          GH_READ_TOKEN: ${{ github.token }}
+        run: python3 publish_g1_cloud_r3.py qualify
