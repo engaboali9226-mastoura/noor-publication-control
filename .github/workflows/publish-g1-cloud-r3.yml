@@ -67,7 +67,7 @@ jobs:
       issues: read
     timeout-minutes: 8
     outputs:
-      manifest: ${{ steps.manifest.outputs.manifest }}
+      review_metadata: ${{ steps.manifest.outputs.review_metadata }}
     steps:
       - name: Fetch only the pinned control revision
         shell: bash
@@ -107,7 +107,7 @@ jobs:
       - name: Verify exact administrative and execution authorities and owner manifest approval before app tokens
         env:
           GH_READ_TOKEN: ${{ github.token }}
-          NOOR_MANIFEST: ${{ needs.preflight.outputs.manifest }}
+          NOOR_REVIEW_METADATA: ${{ needs.preflight.outputs.review_metadata }}
           WINDOW_RULESET_ID: ${{ inputs.window_ruleset_id }}
         run: python3 control/publication/publish_g1_cloud_r3.py authorize
       - name: Compare both stored keys against registered public fingerprints
@@ -174,7 +174,7 @@ jobs:
       - name: Reserve once and execute one Policy-v6 publication
         env:
           GH_READ_TOKEN: ${{ github.token }}
-          NOOR_MANIFEST: ${{ needs.preflight.outputs.manifest }}
+          NOOR_REVIEW_METADATA: ${{ needs.preflight.outputs.review_metadata }}
           WINDOW_RULESET_ID: ${{ inputs.window_ruleset_id }}
           NOOR_PUBLISHER_APP_ID: ${{ vars.NOOR_PUBLISHER_APP_ID }}
           PUBLISHER_TOKEN: ${{ steps.publisher.outputs.token }}
