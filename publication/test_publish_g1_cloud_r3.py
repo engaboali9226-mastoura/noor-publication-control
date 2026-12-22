@@ -21,7 +21,10 @@ def record(cid, body, owner=True):
 class Controls(unittest.TestCase):
     def test_exact_candidate_and_separate_required_authorities(self):
         self.assertEqual(p.DEST, "refs/heads/pub/" + p.OBJECT[:12])
-        self.assertEqual(len(p.FILES), 5)
+        self.assertEqual(len(p.FILES), 7)
+        self.assertEqual(p.CONTRACT["image"], p.LAB_IMAGE)
+        self.assertEqual(p.CONTRACT["ledger_key"], p.KEY)
+        self.assertEqual(p.KEY, f"g1-cloud-r3-{p.OBJECT[:12]}.json")
         self.assertEqual(p.PUBLISHER_PERMISSIONS, {"contents": "write", "workflows": "write"})
         self.assertEqual(p.CONTRACT["cloud_workflow_sha256"], p.FILES[".github/workflows/noor-g1-cloud-one-shot.yml"][2])
         self.assertIn("execution_authority_sha256", p.CONTRACT)
@@ -53,13 +56,17 @@ class Controls(unittest.TestCase):
             "candidate":p.OBJECT,"tree":p.TREE,"destination":p.DEST,
             "workflow_sha256":p.FILES[".github/workflows/noor-g1-cloud-one-shot.yml"][2],
             "publisher_app_id":p.PUBLISHER_APP_ID,"publication_attempts":1,"ci_attempts":1,
-            "image":"docker.io/library/postgres@sha256:a14efa697bb582f59212a4f2005ba9429e8d5d1211c0473420c5355b81413006",
+            "image":p.LAB_IMAGE,
             "public_synthetic_logs":True,"ephemeral_lab":True,"qualify_reviewer_in_preflight":True,"production_and_when":False}
         def body(value): return "```json\n"+json.dumps(value)+"\n```\n"
-        for fault in ("none","wrong_candidate","extra_run","wrong_owner","changed_body","absent_ci"):
+        for fault in ("none","old_permission","old_execution","image_manifest","image_config","buildkit","apk_sha256","extra_run","wrong_owner","changed_body","absent_ci"):
             a,b = body(permission),body(execution)
-            exec_record=record(102,b)
-            if fault=="wrong_candidate": b=body({**execution,"candidate":"f"*40})
+            previous = "f047d0e02ca583a8d59c5ed00644c80dc8f81795"
+            if fault=="old_permission": a=body({**permission,"candidate":previous})
+            if fault=="old_execution": b=body({**execution,"candidate":previous,"destination":"refs/heads/pub/f047d0e02ca5"})
+            image_field = fault.removeprefix("image_")
+            if image_field in ("manifest", "config", "buildkit", "apk_sha256"):
+                b=body({**execution,"image":{**p.LAB_IMAGE,image_field:"incorrect"}})
             if fault=="extra_run": b=body({**execution,"ci_attempts":2})
             if fault=="absent_ci": b=body({k:v for k,v in execution.items() if k!="ci_attempts"})
             exec_record=record(102,b,owner=fault!="wrong_owner")
@@ -75,12 +82,27 @@ class Controls(unittest.TestCase):
     def test_exact_evidence_fences_and_hashes(self):
         code='print("four ticks: ```` remain inside the code")\n'
         raw="tree synthetic\nparent synthetic\n\nfixture\n"
-        content="````python\n"+code+"````\n```text\n"+raw+"```\n"
+        content="````python\n"+code+"````\n"
+        raw_content="```text\n"+raw+"```\n"
         files={"demo.py":(42,"python",p.digest(code.encode()),"unused")}
-        with patch.multiple(p,FILES=files,EVIDENCE_COMMENT=42,RAW_COMMIT_SHA256=p.digest(raw.encode())),patch.object(p,"api",return_value=record(42,content)):
-            self.assertEqual(p.read_evidence("synthetic"),({"demo.py":code.encode()},raw.encode()))
-        with patch.multiple(p,FILES=files,EVIDENCE_COMMENT=42,RAW_COMMIT_SHA256=p.digest(raw.encode())),patch.object(p,"api",return_value=record(42,content.replace("remain","change"))):
-            with self.assertRaises(RuntimeError): p.read_evidence("synthetic")
+        for fault in ("none", "file", "raw"):
+            records={42:record(42,content),43:record(43,raw_content)}
+            if fault=="file":
+                records[42]["body"]=content.replace("remain","change")
+            if fault=="raw":
+                records[43]["body"]=raw_content.replace("fixture","changed")
+            with self.subTest(fault=fault),patch.multiple(p,FILES=files,EVIDENCE_COMMENT=43,
+                RAW_COMMIT_SHA256=p.digest(raw.encode())),patch.object(
+                p,"api",side_effect=lambda path,token:records[int(path.rsplit("/",1)[1])]):
+                if fault=="none":
+                    self.assertEqual(p.read_evidence("synthetic"),({"demo.py":code.encode()},raw.encode()))
+                else:
+                    with self.assertRaises(RuntimeError): p.read_evidence("synthetic")
+
+    def test_prior_r3_windows_cannot_be_reused(self):
+        for old_window in (30141404, 30141861, 30142349, 30218123):
+            with self.subTest(window=old_window), self.assertRaisesRegex(RuntimeError, "Historical publication"):
+                p.manifest(old_window, 1, "a"*40, "b"*32, 200, "c"*64)
 
     def test_candidate_metadata_rejects_private_and_wrong_identity(self):
         fixture={"id":p.CONTRACT["repo_id"],"full_name":p.NOOR,"clone_url":p.REMOTE,"private":False,"archived":False}
@@ -196,7 +218,10 @@ class LocalGit(unittest.TestCase):
             return p.ledger_ref(self.reader)
 
     def test_interleaved_ledger_and_exact_reservation(self):
-        self.commit_file("reservations/other.json", "other reservation")
+        old_paths = {"reservations/g1-cloud-r3-f047d0e02ca5.json": "prior reservation",
+                     "outcomes/g1-cloud-r3-f047d0e02ca5.json": "prior verified outcome"}
+        for path, content in old_paths.items():
+            self.base = self.commit_file(path, content)
         reservation = self.commit_file(p.RESERVATION, "R3 reservation")
         self.commit_file("outcomes/other.json", "other outcome")
         p.git(self.remote, "config", "receive.denyCurrentBranch", "updateInstead")
@@ -209,6 +234,8 @@ class LocalGit(unittest.TestCase):
                 p.append_record(self.reader, p.OUTCOME, {"reservation_commit": self.base}, p.clean_env())
             outcome = p.append_record(self.reader, p.OUTCOME, {"reservation_commit": reservation}, p.clean_env())
             self.assertEqual(self.ledger(), outcome)
+            for path, content in old_paths.items():
+                self.assertEqual(p.git(self.reader, "show", f"{outcome}:{path}").decode(), content)
             with self.assertRaisesRegex(RuntimeError, "Existing"):
                 p.append_record(self.reader, p.OUTCOME, {"reservation_commit": reservation}, p.clean_env())
 
@@ -299,7 +326,7 @@ class Reconstruction(unittest.TestCase):
                 else:
                     with self.assertRaises(RuntimeError): p.reconstruct(repo,files,raw)
 
-    def test_exact_five_file_reconstruction(self): self.exercise()
+    def test_exact_seven_file_reconstruction(self): self.exercise()
     def test_extra_file_rejected(self): self.exercise("extra")
     def test_wrong_blob_rejected(self): self.exercise("blob")
     def test_wrong_tree_rejected(self): self.exercise("tree")
