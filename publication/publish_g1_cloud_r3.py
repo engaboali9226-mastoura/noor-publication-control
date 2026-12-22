@@ -20,13 +20,13 @@ API = "https://api.github.com"
 REMOTE = f"https://github.com/{NOOR}.git"
 LEDGER_REMOTE = f"https://github.com/{LEDGER}.git"
 BASE = "24fede74146c70f27fcec82155b619739f2bc30c"
-OBJECT = "f047d0e02ca583a8d59c5ed00644c80dc8f81795"
-TREE = "3e108f28c7ad98e92eac244a0d6fa4b7c7ccc2fe"
-DIFF = "5334e14e128b2b86b512a7b2df6d97381601c2cb5117a7ed46e75f93ef923c0f"
-RAW_COMMIT_SHA256 = "01b96419e772421facf15afc4f5875a39e529d51c861b3bf9da5cf4eb159aeef"
+OBJECT = "c83e764fde6ece65bb28e7285558982b10d31720"
+TREE = "5c284be47f207731ec40e53e31e21f85140c3502"
+DIFF = "bcce16b08d7577f59668523cca1c3db8dd30ff6756a26338781691c9e90f250e"
+RAW_COMMIT_SHA256 = "bad8d678441dac08e5cd9d4a15d01d4591a4b7befb98d1dccdeeda86e918dc01"
 PRODUCT = "refs/heads/product/noor-personal-mvp"
-DEST = "refs/heads/pub/f047d0e02ca5"
-SOURCE = "refs/heads/local/g1-cloud-r3"
+DEST = "refs/heads/pub/c83e764fde6e"
+SOURCE = "refs/heads/local/g1-cloud-r3-c83e764fde6e"
 OP = "CREATE_NON_PROTECTED_BRANCH_EXACT_OBJECT"
 BOT = "noor-workflow-dispatcher[bot]"
 ENV_ID = 30134858517
@@ -50,27 +50,39 @@ GUARD_EXCLUSIONS = {
     "refs/heads/work/r410-durable-save-clean",
     "refs/heads/work/n2-ci-recovery-20261213",
 }
-LEDGER_BASE = "3c7f678720bcf1f1ab492c3b15c1adfef94bc8a5"
-KEY = "g1-cloud-r3-f047d0e02ca5.json"
+LEDGER_BASE = "1880ba88977e2d3663ccade8fe6b1f90fe87d4b1"
+KEY = "g1-cloud-r3-c83e764fde6e.json"
 RESERVATION = f"reservations/{KEY}"
 OUTCOME = f"outcomes/{KEY}"
 SCRIPT_PATH = "etc/noor-publication/scripts"
 HOOK_SHA256 = "879caada86842c9d55bd22eec1c5eea0991ea8a164d158f89db32f21940946ed"
 FILES = {
     ".github/workflows/noor-g1-cloud-one-shot.yml": (7918192325, "yaml", "daa0ed7ebcdba7e451169cc54804878d82a25af46262d82a91690c4b8a8d1b27", "46036e1840131dd1a820c706e8101e42cec96cfa"),
+    ".noor-g1-cloud/Dockerfile": (7953523792, "dockerfile", "87e3e126cb793bd86b3b992aef697a8d8ff6fdef9c1a87da6fe4dbcf122397e4", "a765e06e6d53ff01f422824f52143f3c3977a996"),
+    ".noor-g1-cloud/build-lab-image.sh": (7953523792, "sh", "2bd161f5e35ecc6ad01fbc6dd9ebef223b88303f8fd50e1c03fda4d2f76c40fa", "f611afbbfe9e4e705481d5308b4e8bf22459d007"),
     ".noor-g1-cloud/image.ref": (7917806346, "text", "bca982b22271e55ce95f99cd5588921261a6c660293d85a03b44365ace5744e1", "870bcbcb1f4f25f046c1ea5f8c32a4d15537dc17"),
-    ".noor-g1-cloud/run-cloud.sh": (7918192325, "bash", "4d16146efde7becabe42621f9c26beee0c17d04389b8830658ca984d1eca5b48", "eff58d34234b292cf3788bd7badaa4521eda0b53"),
+    ".noor-g1-cloud/run-cloud.sh": (7953523792, "bash", "ccb4381a0fb87edb8aa01da37e5dcfefb83317198b99493c5d0d98bbbb373f7b", "b0b5700bf83502818416acb17f1e603d194d356d"),
     ".noor-g1-cloud/source-files.sha256": (7917868623, "text", "dcb965f9bfd44e090bf12414aa57cb1c73706467f8eb29587d76a3acabd847a8", "09ec38ceab3321986859670bf032a73de0450f55"),
     ".noor-g1-cloud/stage-public-materials.py": (7917690938, "python", "68c96910ad6f3635f3127ee51a5f080b77951e7ad3498790ce48942129d53099", "b4e67e0623ca190acca7fc9cd7ad302a4fda6247"),
+}
+LAB_IMAGE = {
+    "platform": "linux/amd64",
+    "base": "docker.io/library/postgres@sha256:a14efa697bb582f59212a4f2005ba9429e8d5d1211c0473420c5355b81413006",
+    "base_config": "sha256:14ade0acda6af2a51c3d6710bc2b8a16f12e58eb147907ec754ae7c332cb8178",
+    "manifest": "sha256:da5ab95ce6f9cb56cf37dae1364aad56e755aa9bad47ee09beb38373d984e11c",
+    "config": "sha256:7408a922279cffbc1c3f975358d03f5048ea160e83cbac5be2cbc81878404d52",
+    "buildkit": "docker.io/moby/buildkit@sha256:8733a13224e377fe2559853a728b8fe73f07aa810a159bfd8120b0e83750c483",
+    "apk": "patch-2.8.1-r0.apk",
+    "apk_sha256": "a4e3a6d2c33d4604ac5939f4d993e857cd383b85b91c28861539028d1a2ac3e2",
 }
 PUBLISHER_INSTALLATION_ID = 190873420
 PUBLISHER_PERMISSIONS = {"contents": "write", "workflows": "write"}
 # Administrative grant and explicit review-stage owner authority; publication gates remain independent.
-WORKFLOW_AUTHORITY_COMMENT = 7919314921
-WORKFLOW_AUTHORITY_SHA256 = "a6f5b8a0052b244f07c2a14faf100323762b2067d2ae2cfd733ed653f4ff2085"
+WORKFLOW_AUTHORITY_COMMENT = 7954124216
+WORKFLOW_AUTHORITY_SHA256 = "6edec6fdefd5868e12f1b5f7de1e94831002a402564bf88f30df2654f2d16663"
 # Both decisions must be recorded before a publication can trigger CI.
-EXECUTION_AUTHORITY_COMMENT = 7920151373
-EXECUTION_AUTHORITY_SHA256 = "adf7de2d10e74e16c7484f2a75d1f92e812ab6163cf3512911327924b3387677"
+EXECUTION_AUTHORITY_COMMENT = 7954018817
+EXECUTION_AUTHORITY_SHA256 = "2e43e8daf89118f8a8dcf4538e95c2ce39899bc699b081dde39935900b946b72"
 CONTRACT = {
     "target": NOOR, "repo_id": 1284723703, "base": BASE, "base_ref": PRODUCT,
     "publisher_installation_id": PUBLISHER_INSTALLATION_ID,
@@ -81,11 +93,13 @@ CONTRACT = {
     "execution_authority_sha256": EXECUTION_AUTHORITY_SHA256,
     "cloud_workflow_sha256": FILES[".github/workflows/noor-g1-cloud-one-shot.yml"][2],
     "object": OBJECT, "tree": TREE, "diff_sha256": DIFF, "ref": DEST,
+    "image": LAB_IMAGE, "ledger_key": KEY, "ledger_base": LEDGER_BASE,
     "source_ref": SOURCE, "operation": OP, "expected_remote": "0" * 40,
     "raw_commit_sha256": RAW_COMMIT_SHA256, "policy_source": BASE, "review_environment": ENV_ID, "attempt": 1,
 }
-EVIDENCE_COMMENT = 7918192325
-HISTORICAL_WINDOWS = {29127735, 29129528, 29132401, 29144390, 29147172, 29166704, 29319210, 29354476, 29355101, 29355801, 29384935, 29423302, 29939189, 29939453, 29944052, 29947730, 29947732}
+EVIDENCE_COMMENT = 7953203267
+HISTORICAL_WINDOWS = {29127735, 29129528, 29132401, 29144390, 29147172, 29166704, 29319210, 29354476, 29355101, 29355801, 29384935, 29423302, 29939189, 29939453, 29944052, 29947730, 29947732,
+                      30141404, 30141861, 30142349, 30218123}
 
 
 def require(check, message):
@@ -184,6 +198,8 @@ def read_evidence(read_token):
         content = exact_block(cache[comment_id], language)
         require(digest(content) == sha256, "Pinned file input changed: " + path)
         data[path] = content
+    if EVIDENCE_COMMENT not in cache:
+        cache[EVIDENCE_COMMENT] = issue_body(EVIDENCE_COMMENT, read_token)
     raw_commit = exact_block(cache[EVIDENCE_COMMENT], "text", 3)
     require(digest(raw_commit) == RAW_COMMIT_SHA256, "Pinned raw commit input changed")
     return data, raw_commit
@@ -222,7 +238,7 @@ def verify_execution_authority(read_token):
         "publisher_app_id": PUBLISHER_APP_ID,
         "publication_attempts": 1,
         "ci_attempts": 1,
-        "image": "docker.io/library/postgres@sha256:a14efa697bb582f59212a4f2005ba9429e8d5d1211c0473420c5355b81413006",
+        "image": LAB_IMAGE,
         "public_synthetic_logs": True,
         "ephemeral_lab": True,
         "qualify_reviewer_in_preflight": True,
@@ -257,7 +273,7 @@ def reconstruct(repo, data, raw_commit):
     diff = git(repo, "diff", "--cached", "--binary", "--no-renames", "--no-ext-diff", "--no-textconv", "--full-index", BASE)
     require(digest(diff) == DIFF, "Candidate diff drift")
     require(git(repo, "diff", "--cached", "--name-status", BASE).decode().splitlines()
-            == [f"A\t{path}" for path in sorted(FILES)], "Candidate must add only five pinned files")
+            == [f"A\t{path}" for path in sorted(FILES)], "Candidate must add only seven pinned files")
     tree = git(repo, "write-tree").decode().strip()
     require(tree == TREE, "Candidate tree drift")
     headers = raw_commit.split(b"\n\n", 1)[0].splitlines()
