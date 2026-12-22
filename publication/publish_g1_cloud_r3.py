@@ -123,7 +123,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 def api(path, token):
     require(isinstance(token, str) and bool(token.strip()), "Missing authenticated GitHub read token")
     headers = {"Accept": "application/vnd.github+json", "User-Agent": "NOOR-Control",
-               "Authorization": f"Bearer {token}"}
+               "Authorization": f"Bearer {token}", "Time-Zone": "UTC"}
     opener = urllib.request.build_opener(NoRedirect)
     with opener.open(urllib.request.Request(API + path, headers=headers), timeout=20) as reply:
         require(reply.geturl() == API + path, "Unexpected GitHub API redirect")
@@ -339,6 +339,49 @@ def admin_window_evidence(contract):
     }
 
 
+def admin_window_commitment(evidence):
+    return {
+        "state": "ADMIN_WINDOW_BYPASS_SHA256_VERIFIED",
+        "admin_evidence_sha256": digest(canonical(evidence)),
+    }
+
+
+def review_metadata(contract):
+    return {
+        "manifest_sha256": digest(canonical(contract)),
+        "nonce": contract["nonce"],
+        "expires_at": contract["expires_at"],
+    }
+
+
+def reconstruct_review_manifest(window, run_id, control_sha, metadata, read_token, now,
+                                *, require_admin_view=False):
+    require(isinstance(metadata, dict) and set(metadata) == {"manifest_sha256", "nonce", "expires_at"}
+            and isinstance(metadata["nonce"], str), "Malformed preflight review metadata")
+    revision, deadline = window_snapshot(window, read_token, require_admin_view=require_admin_view)
+    expiry = metadata["expires_at"]
+    require(type(expiry) is int and now < expiry <= min(now + 3600, deadline),
+            "Manifest expiry does not match the live window")
+    contract = manifest(window, run_id, control_sha, metadata["nonce"], expiry, revision)
+    require(review_metadata(contract) == metadata, "Live reconstruction differs from the preflight manifest")
+    return contract
+
+
+def prepare_admin_commitment(window, run_id, metadata, read_token, now):
+    actor = api("/user", read_token)
+    require(actor["id"] == OWNER_ID and actor["login"] == OWNER,
+            "Private readback requires the authenticated owner")
+    run = api(f"/repos/{CONTROL}/actions/runs/{run_id}", read_token)
+    require(run["id"] == run_id and run["event"] == "workflow_dispatch"
+            and run["path"] == ".github/workflows/publish-g1-cloud-r3.yml"
+            and run["head_branch"] == "main" and run["actor"]["login"] == BOT
+            and run["triggering_actor"]["login"] == BOT and run["run_attempt"] == 1
+            and run["status"] == "waiting", "Unexpected run for private administrative readback")
+    contract = reconstruct_review_manifest(window, run_id, run["head_sha"], metadata, read_token, now,
+                                           require_admin_view=True)
+    return admin_window_commitment(admin_window_evidence(contract))
+
+
 def verify_approval(contract, history, now, read_token):
     require(now < contract["expires_at"] <= now + 3600, "Manifest expired or lifetime invalid")
     require(len(history) == 1, "Expected exactly one deployment review")
@@ -351,7 +394,8 @@ def verify_approval(contract, history, now, read_token):
         review["comment"],
     )
     require(proof is not None, "Owner approval must pin independent administrative evidence")
-    owner_record(int(proof[1]), proof[2], admin_window_evidence(contract), read_token)
+    owner_record(int(proof[1]), proof[2],
+                 admin_window_commitment(admin_window_evidence(contract)), read_token)
     return review["comment"]
 
 
@@ -363,7 +407,7 @@ def rule_epoch(value):
     return int(parsed.timestamp())
 
 
-def window_snapshot(window_id, token):
+def window_snapshot(window_id, token, *, require_admin_view=False):
     require(window_id not in HISTORICAL_WINDOWS, "Historical publication window is ineligible")
     rules = api(f"/repos/{NOOR}/rulesets?per_page=100", token)
     permanent_ids = {GUARD_ID, *PROTECTED_RULE_DIGESTS}
@@ -379,6 +423,9 @@ def window_snapshot(window_id, token):
                 and evidence["target"] == target, "Missing active ruleset revision")
         rule_epoch(evidence["updated_at"])
     guard_refs = guard["conditions"]["ref_name"]
+    if require_admin_view:
+        require(all("bypass_actors" in rule for rule in (guard, window, *protected_rules)),
+                "Incomplete administrative bypass actor readback")
     for permanent in (guard, *protected_rules):
         require(permanent.get("bypass_actors", []) == [], "Unexpected permanent-rule bypass")
     require(guard_refs["include"] == ["~ALL"]
@@ -527,17 +574,21 @@ def publish(contract, read_token, publisher_token, writer_token, publisher_app_i
         writer_auth = root / "writer"
         writer_auth.mkdir()
         writer_env = git_auth(writer_auth, writer_token)
-        reservation = append_record(ledger, RESERVATION, {
-            "state": "reserved-outcome-unknown", "manifest": contract,
-            "approval": {"reviewer_id": OWNER_ID, "environment_id": ENV_ID,
-                         "comment": approval},
-        }, writer_env)
+        reservation_record = {
+            "state": "reserved-outcome-unknown",
+            "manifest_sha256": digest(canonical(contract)),
+            "approval_sha256": digest(canonical({
+                "reviewer_id": OWNER_ID, "environment_id": ENV_ID, "comment": approval,
+            })),
+        }
+        reservation = append_record(ledger, RESERVATION, reservation_record, writer_env)
         result = None
         try:
             ensure_no_drift(read_target(repo))
             verify_window(contract, publisher_token, publisher_app_id)
             current_review = api(f"/repos/{CONTROL}/actions/runs/{run_id}/approvals", read_token)
-            verify_approval(contract, current_review, int(time.time()), read_token)
+            require(verify_approval(contract, current_review, int(time.time()), read_token) == approval,
+                    "Owner approval changed after reservation; reconcile without retry")
             pub_auth = root / "publisher"
             pub_auth.mkdir()
             result = run([str(scripts / "publish-once.sh")], repo, env=git_auth(pub_auth, publisher_token), check=False)
@@ -546,7 +597,8 @@ def publish(contract, read_token, publisher_token, writer_token, publisher_app_i
             status = classify(result.returncode if result else None, live)
             print(f"Publication observation: {json.dumps(live)}; state={status}", flush=True)
             append_record(ledger, OUTCOME, {
-                "state": status, "reservation_commit": reservation, "manifest_sha256": digest(canonical(contract)),
+                "state": status, "reservation_commit": reservation,
+                "manifest_sha256": reservation_record["manifest_sha256"],
                 "publisher_exit": result.returncode if result else None, "observation": live,
             }, writer_env)
         require(status == "verified", "Publication is uncertain; reconcile the original reservation without retry")
@@ -591,7 +643,7 @@ def qualify_closed_window(read_token):
 
 def main():
     require(len(sys.argv) == 2 and sys.argv[1] in
-            {"qualify", "permission-preflight", "prepare", "authorize", "publish"},
+            {"qualify", "permission-preflight", "prepare", "admin-proof", "authorize", "publish"},
             "Expected one supported mode")
     if sys.argv[1] == "qualify":
         qualify_closed_window(os.environ["GH_READ_TOKEN"])
@@ -599,6 +651,12 @@ def main():
     verify_authorities(os.environ.get("GH_READ_TOKEN", ""))
     if sys.argv[1] == "permission-preflight":
         print("Pinned permission and both execution authorities verified; no token issued.")
+        return
+    if sys.argv[1] == "admin-proof":
+        commitment = prepare_admin_commitment(
+            int(os.environ["WINDOW_RULESET_ID"]), int(os.environ["NOOR_REVIEW_RUN_ID"]),
+            json.load(sys.stdin), os.environ["GH_READ_TOKEN"], int(time.time()))
+        print("```json\n" + canonical(commitment).decode() + "\n```")
         return
     run_id, sha = context()
     if sys.argv[1] == "prepare":
@@ -615,18 +673,20 @@ def main():
         expiry = min(now + 3600, deadline)
         require(now < expiry, "Original window has expired")
         contract = manifest(window, run_id, sha, secrets.token_hex(16), expiry, revision)
+        metadata = canonical(review_metadata(contract))
         with open(os.environ["GITHUB_OUTPUT"], "ab") as out:
-            out.write(b"manifest=" + canonical(contract) + b"\n")
+            out.write(b"review_metadata=" + metadata + b"\n")
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
-            summary.write("Read the exact window using the authenticated admin view; confirm its revision and the full Publisher-only actor list. After both owner execution decisions, post the matching JSON below in an owner-authored fenced json block in #326. Use the comment ID and SHA-256 of its exact UTF-8 body in the separate environment approval.\n\n")
-            summary.write(approval_text(contract) + " ADMIN-PROOF <comment-id> <body-sha256>\n\n")
-            summary.write("    " + canonical(admin_window_evidence(contract)).decode() + "\n\n")
-            summary.write("    " + canonical(contract).decode() + "\n")
+            summary.write("Use the private authenticated admin-proof command to verify this run "
+                          "and window against the metadata below. Post only its digest record in "
+                          "an owner-authored fenced json block in #326. Bind the comment ID and "
+                          "SHA-256 of the exact body in the separate environment approval.\n\n")
+            summary.write("    " + metadata.decode() + "\n")
     elif sys.argv[1] in ("authorize", "publish"):
-        contract = json.loads(os.environ["NOOR_MANIFEST"])
-        expected = manifest(int(os.environ["WINDOW_RULESET_ID"]), run_id, sha, contract["nonce"], contract["expires_at"], contract["window_rules_sha256"])
-        require(expected == contract, "Manifest changed since preflight")
         read_token = os.environ["GH_READ_TOKEN"]
+        contract = reconstruct_review_manifest(
+            int(os.environ["WINDOW_RULESET_ID"]), run_id, sha,
+            json.loads(os.environ["NOOR_REVIEW_METADATA"]), read_token, int(time.time()))
         if sys.argv[1] == "authorize":
             verify_approval(contract, api(f"/repos/{CONTROL}/actions/runs/{run_id}/approvals", read_token), int(time.time()), read_token)
             print("Owner review binds exact manifest.", flush=True)

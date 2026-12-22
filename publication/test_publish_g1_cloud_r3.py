@@ -1,6 +1,8 @@
 """Targeted offline G1-CLOUD-R3 controls. No credentials, network, Docker or SQL."""
 import copy
+from contextlib import ExitStack, redirect_stdout
 import hashlib
+import io
 import json
 import os
 import re
@@ -158,11 +160,13 @@ class Controls(unittest.TestCase):
         self.assertNotIn("create-github-app-token",q)
 
 
-    def test_admin_proof_binds_owner_window_revision_and_run(self):
+    def test_digest_proof_binds_owner_window_revision_and_run(self):
         contract = p.manifest(99999999, 42, "a" * 40, "b" * 32, 200, "c" * 64)
         expected = p.admin_window_evidence(contract)
         faults = {
             "none": {}, "missing": {}, "tampered": {}, "wrong_owner": {}, "expired": {},
+            "wrong_environment": {}, "wrong_reviewer": {}, "extra_review": {},
+            "manual_change": {}, "raw_proof": {}, "extra_field": {},
             "stale_revision": {"window_rules_sha256": "d" * 64}, "wrong_run": {"run": 43},
             "wrong_window": {"window_rule_id": 99999998}, "wrong_ref": {"ref": "refs/heads/other"},
             "wrong_installation": {"publisher_installation_id": 999},
@@ -170,21 +174,179 @@ class Controls(unittest.TestCase):
             "extra_actor": {"bypass_actors": [p.WINDOW_ACTOR, {"actor_id": 999}]},
         }
         for fault, changes in faults.items():
-            body = "```json\n" + json.dumps({**expected, **changes}) + "\n```"
+            proof = p.admin_window_commitment({**expected, **changes})
+            if fault == "raw_proof":
+                proof = expected
+            elif fault == "extra_field":
+                proof["raw"] = expected
+            elif fault == "manual_change":
+                proof["admin_evidence_sha256"] = "0" * 64
+            body = "```json\n" + json.dumps(proof) + "\n```"
             comment = p.approval_text(contract)
             if fault != "missing":
                 comment += " ADMIN-PROOF 101 " + p.digest(body.encode())
             review = {"state": "approved", "user": {"id": p.OWNER_ID, "login": p.OWNER},
                       "environments": [{"id": p.ENV_ID}], "comment": comment}
             response = record(101, body + ("edited" if fault == "tampered" else ""), fault != "wrong_owner")
+            if fault == "wrong_environment":
+                review["environments"] = [{"id": 0}]
+            if fault == "wrong_reviewer":
+                review["user"]["id"] = 0
+            history = [review, review] if fault == "extra_review" else [review]
             now = 200 if fault == "expired" else 100
             with self.subTest(fault=fault), patch.object(p, "api", return_value=response) as api:
                 if fault == "none":
-                    self.assertEqual(p.verify_approval(contract, [review], now, "synthetic"), comment)
+                    self.assertEqual(p.verify_approval(contract, history, now, "synthetic"), comment)
                     api.assert_called_once_with(f"/repos/{p.NOOR}/issues/comments/101", "synthetic")
                 else:
                     with self.assertRaises(RuntimeError):
-                        p.verify_approval(contract, [review], now, "synthetic")
+                        p.verify_approval(contract, history, now, "synthetic")
+
+
+    def test_digest_proof_private_readback_verifies_live_context_before_computing(self):
+        contract = p.manifest(99999999, 42, "a" * 40, "b" * 32, 200, "c" * 64)
+        metadata = p.review_metadata(contract)
+        run = {
+            "id": 42, "event": "workflow_dispatch",
+            "path": ".github/workflows/publish-g1-cloud-r3.yml", "head_sha": "a" * 40,
+            "head_branch": "main", "actor": {"login": p.BOT}, "triggering_actor": {"login": p.BOT},
+            "run_attempt": 1, "status": "waiting",
+        }
+        cases = {
+            "valid": {}, "wrong_owner": {}, "wrong_run": {"id": 43}, "wrong_sha": {"head_sha": "d" * 40},
+            "retry": {"run_attempt": 2}, "wrong_workflow": {"path": "other.yml"},
+            "wrong_trigger": {"triggering_actor": {"login": "other"}}, "closed": {"status": "completed"},
+            "stale_revision": {}, "expired_window": {}, "wrong_digest": {},
+        }
+        for case, changes in cases.items():
+            actor = {"id": 0 if case == "wrong_owner" else p.OWNER_ID, "login": p.OWNER}
+            snapshot = ("d" * 64 if case == "stale_revision" else "c" * 64,
+                        199 if case == "expired_window" else 201)
+            inputs = {**metadata, "manifest_sha256": "0" * 64} if case == "wrong_digest" else metadata
+            with self.subTest(case=case), patch.object(p, "api", side_effect=[actor, {**run, **changes}]), \
+                    patch.object(p, "window_snapshot", return_value=snapshot) as readback:
+                if case == "valid":
+                    self.assertEqual(p.prepare_admin_commitment(99999999, 42, inputs, "synthetic", 100),
+                                     p.admin_window_commitment(p.admin_window_evidence(contract)))
+                    readback.assert_called_once_with(99999999, "synthetic", require_admin_view=True)
+                else:
+                    with self.assertRaises(RuntimeError):
+                        p.prepare_admin_commitment(99999999, 42, inputs, "synthetic", 100)
+
+    def test_digest_proof_admin_snapshot_requires_complete_actor_inventory(self):
+        stamp = "2026-12-21T12:00:00Z"
+        window_id = 99999999
+
+        def rule(identifier, target, include, exclude, actors):
+            return {"id": identifier, "target": target, "enforcement": "active",
+                    "conditions": {"ref_name": {"include": include, "exclude": exclude}},
+                    "rules": [{"type": "creation"}], "bypass_actors": actors,
+                    "created_at": stamp, "updated_at": stamp}
+
+        fixture = {
+            p.GUARD_ID: rule(p.GUARD_ID, "branch", ["~ALL"], sorted(p.GUARD_EXCLUSIONS | {p.DEST}), []),
+            window_id: rule(window_id, "branch", [p.DEST], [], [p.WINDOW_ACTOR]),
+            **{i: rule(i, t, ["~ALL"], [], []) for i, t in p.PROTECTED_RULE_TARGETS.items()},
+        }
+        digests = {i: p.digest(p.canonical({key: fixture[i][key] for key in p.RULE_FIELDS}))
+                   for i in p.PROTECTED_RULE_TARGETS}
+        for case in ("complete", "missing_window_actors", "missing_guard_actors",
+                     "missing_permanent_actors", "unexpected_actor"):
+            rules = copy.deepcopy(fixture)
+            if case == "missing_window_actors":
+                del rules[window_id]["bypass_actors"]
+            elif case == "missing_guard_actors":
+                del rules[p.GUARD_ID]["bypass_actors"]
+            elif case == "missing_permanent_actors":
+                del rules[next(iter(digests))]["bypass_actors"]
+            elif case == "unexpected_actor":
+                rules[window_id]["bypass_actors"].append({"actor_id": 0})
+
+            def api(path, token):
+                if "?" in path:
+                    return [*rules.values(), *({"id": i, "enforcement": "disabled"}
+                                              for i in p.HISTORICAL_WINDOWS)]
+                return rules[int(path.rsplit("/", 1)[1])]
+
+            with self.subTest(case=case), patch.object(p, "PROTECTED_RULE_DIGESTS", digests), \
+                    patch.object(p, "api", side_effect=api):
+                if case == "complete":
+                    self.assertEqual(p.window_snapshot(window_id, "synthetic", require_admin_view=True),
+                                     p.window_snapshot(window_id, "synthetic"))
+                else:
+                    with self.assertRaises(RuntimeError):
+                        p.window_snapshot(window_id, "synthetic", require_admin_view=True)
+
+    def test_digest_proof_outputs_only_safe_summary_and_private_commitment(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "output"
+            summary = Path(directory) / "summary"
+            env = {"GH_READ_TOKEN": "synthetic", "WINDOW_RULESET_ID": "99999999",
+                   "GITHUB_OUTPUT": str(output), "GITHUB_STEP_SUMMARY": str(summary),
+                   "NOOR_REVIEW_RUN_ID": "42"}
+            with patch.dict(os.environ, env), patch.object(p, "verify_authorities"), \
+                    patch.object(p, "context", return_value=(42, "a" * 40)), \
+                    patch.object(p, "verify_target_metadata"), \
+                    patch.object(p, "read_target"), patch.object(p, "ensure_no_drift"), \
+                    patch.object(p, "check_ledger_available"), patch.object(p, "checkout_candidate"), \
+                    patch.object(p, "window_snapshot", return_value=("c" * 64, 200)), \
+                    patch.object(p.time, "time", return_value=100), patch.object(p.sys, "argv", ["p", "prepare"]):
+                p.main()
+            metadata = json.loads(output.read_text().removeprefix("review_metadata="))
+            contract = p.manifest(99999999, 42, "a" * 40, metadata["nonce"], 200, "c" * 64)
+            text = summary.read_text()
+            self.assertEqual(metadata, p.review_metadata(contract))
+            self.assertEqual(json.loads(text.splitlines()[-1]), metadata)
+            self.assertNotIn(p.DEST, output.read_text())
+            self.assertNotIn(str(p.PUBLISHER_INSTALLATION_ID), output.read_text())
+            workflow = (Path(__file__).parent.parent / ".github/workflows/publish-g1-cloud-r3.yml").read_text()
+            self.assertEqual(workflow.count("NOOR_REVIEW_METADATA: "), 2)
+            self.assertNotIn("NOOR_MANIFEST", workflow)
+            for field in (*p.admin_window_evidence(contract), "object", "ledger_base"):
+                if field != "manifest_sha256":
+                    self.assertNotIn(f'"{field}"', text)
+            self.assertNotIn(p.DEST, text)
+            self.assertNotIn(str(p.PUBLISHER_INSTALLATION_ID), text)
+
+            commitment = p.admin_window_commitment(p.admin_window_evidence(contract))
+            stdout = io.StringIO()
+            with patch.dict(os.environ, env), patch.object(p.sys, "argv", ["p", "admin-proof"]), \
+                    patch.object(p.sys, "stdin", io.StringIO(json.dumps(p.review_metadata(contract)))), \
+                    patch.object(p, "prepare_admin_commitment", return_value=commitment), \
+                    patch.object(p, "verify_authorities"), redirect_stdout(stdout):
+                p.main()
+            self.assertEqual(json.loads(p.exact_block(stdout.getvalue(), "json", 3)), commitment)
+            self.assertNotIn(p.DEST, stdout.getvalue())
+
+
+    def test_digest_proof_downstream_modes_reconstruct_before_any_authorize_or_publish(self):
+        contract = p.manifest(99999999, 42, "a" * 40, "b" * 32, 200, "c" * 64)
+        metadata = p.review_metadata(contract)
+        for mode in ("authorize", "publish"):
+            for drift in (False, True):
+                env = {"GH_READ_TOKEN": "synthetic", "WINDOW_RULESET_ID": "99999999",
+                       "NOOR_REVIEW_METADATA": json.dumps(metadata),
+                       "PUBLISHER_TOKEN": "synthetic-publisher", "LEDGER_TOKEN": "synthetic-ledger",
+                       "NOOR_PUBLISHER_APP_ID": str(p.PUBLISHER_APP_ID)}
+                with self.subTest(mode=mode, drift=drift), patch.dict(os.environ, env), \
+                        patch.object(p.sys, "argv", ["p", mode]), patch.object(p, "verify_authorities"), \
+                        patch.object(p, "context", return_value=(42, "a" * 40)), \
+                        patch.object(p, "window_snapshot", return_value=("d" * 64 if drift else "c" * 64, 200)), \
+                        patch.object(p.time, "time", return_value=100), patch.object(p, "api", return_value=[]), \
+                        patch.object(p, "verify_approval") as authorize, patch.object(p, "publish") as publish, \
+                        redirect_stdout(io.StringIO()):
+                    if drift:
+                        with self.assertRaisesRegex(RuntimeError, "differs from the preflight manifest"):
+                            p.main()
+                        authorize.assert_not_called()
+                        publish.assert_not_called()
+                    else:
+                        p.main()
+                        if mode == "authorize":
+                            authorize.assert_called_once_with(contract, [], 100, "synthetic")
+                        else:
+                            publish.assert_called_once_with(contract, "synthetic", "synthetic-publisher",
+                                                            "synthetic-ledger", p.PUBLISHER_APP_ID)
 
 
 class LocalGit(unittest.TestCase):
@@ -216,6 +378,65 @@ class LocalGit(unittest.TestCase):
     def ledger(self):
         with patch.object(p, "LEDGER_BASE", self.base):
             return p.ledger_ref(self.reader)
+
+    def test_digest_reservation_is_read_back_before_push_and_binds_ambiguous_outcome(self):
+        from unittest.mock import Mock
+
+        contract = p.manifest(99999999, 42, "a" * 40, "b" * 32, 200, "c" * 64)
+        approval = p.approval_text(contract) + " ADMIN-PROOF 101 " + "d" * 64
+        expected = {
+            "state": "reserved-outcome-unknown",
+            "manifest_sha256": hashlib.sha256(p.canonical(contract)).hexdigest(),
+            "approval_sha256": hashlib.sha256(p.canonical({
+                "reviewer_id": p.OWNER_ID, "environment_id": p.ENV_ID, "comment": approval,
+            })).hexdigest(),
+        }
+        p.git(self.remote, "config", "receive.denyCurrentBranch", "updateInstead")
+        candidate = self.root / "candidate"
+        candidate.mkdir()
+        original_run = p.run
+        attempted = []
+
+        def run(args, cwd, **kwargs):
+            command = Path(args[0]).name
+            if command == "generate-gate.sh":
+                return subprocess.CompletedProcess(args, 0)
+            if command == "publish-once.sh":
+                head = p.git(self.remote, "rev-parse", "HEAD").decode().strip()
+                self.assertEqual(p.git(self.remote, "show", f"{head}:{p.RESERVATION}"),
+                                 p.canonical(expected) + b"\n")
+                self.assertFalse(p.path_exists(self.remote, head, p.OUTCOME))
+                attempted.append(head)
+                return subprocess.CompletedProcess(args, 1)
+            return original_run(args, cwd, **kwargs)
+
+        live = {"base": p.BASE, "destination": p.OBJECT}
+        overrides = {
+            "LEDGER_BASE": self.base, "LEDGER_REMOTE": str(self.remote),
+            "context": Mock(return_value=(42, "a" * 40)), "verify_authorities": Mock(),
+            "api": Mock(return_value=[]), "verify_approval": Mock(return_value=approval),
+            "scoped_token": Mock(), "verify_target_metadata": Mock(),
+            "checkout_candidate": Mock(return_value=candidate),
+            "read_target": Mock(return_value={p.PRODUCT: p.BASE}), "verify_window": Mock(),
+            "install_policy": Mock(), "observation": Mock(return_value=live),
+            "run": run,
+        }
+        with ExitStack() as patches, redirect_stdout(io.StringIO()):
+            for name, value in overrides.items():
+                patches.enter_context(patch.object(p, name, value))
+            with self.assertRaisesRegex(RuntimeError, "reconcile the original reservation without retry"):
+                p.publish(contract, "synthetic-read", "synthetic-publish", "synthetic-writer",
+                          p.PUBLISHER_APP_ID)
+
+        self.assertEqual(len(attempted), 1)
+        head = p.git(self.remote, "rev-parse", "HEAD").decode().strip()
+        self.assertEqual(p.git(self.remote, "rev-parse", "HEAD^").decode().strip(), attempted[0])
+        self.assertEqual(self.ledger(), head)
+        outcome = json.loads(p.git(self.remote, "show", f"{head}:{p.OUTCOME}"))
+        self.assertEqual(outcome, {
+            "state": "requires-reconciliation", "reservation_commit": attempted[0],
+            "manifest_sha256": expected["manifest_sha256"], "publisher_exit": 1, "observation": live,
+        })
 
     def test_interleaved_ledger_and_exact_reservation(self):
         old_paths = {"reservations/g1-cloud-r3-f047d0e02ca5.json": "prior reservation",
