@@ -40,6 +40,7 @@ class SchedulerControls(unittest.TestCase):
     def test_local_approval_cannot_enter_any_sensitive_mode(self):
         for mode in ("permission-preflight", "prepare", "admin-proof", "authorize", "publish"):
             with self.subTest(mode=mode), patch.object(p.sys, "argv", ["publisher", mode]), \
+                    patch.multiple(p, EXECUTION_AUTHORITY_COMMENT=0, EXECUTION_AUTHORITY_SHA256=""), \
                     patch.object(p, "api") as api, patch.object(p, "run") as run:
                 with self.assertRaisesRegex(RuntimeError, "owner authority is unverified"):
                     p.main()

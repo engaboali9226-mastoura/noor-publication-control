@@ -1,5 +1,6 @@
 """One-use Policy-v6 publication for the pinned SCHEDULER candidate."""
 from datetime import datetime
+import base64
 import hashlib
 import json
 import os
@@ -69,9 +70,9 @@ FILES = {
 }
 PUBLISHER_INSTALLATION_ID = 190873420
 PUBLISHER_PERMISSIONS = {"contents": "write"}
-# These pins require a future, separate decision granting this exact scope.
-EXECUTION_AUTHORITY_COMMENT = 0
-EXECUTION_AUTHORITY_SHA256 = ""
+# Exact owner authority for this scope, independent of run-bound approval.
+EXECUTION_AUTHORITY_COMMENT = 8094272294
+EXECUTION_AUTHORITY_SHA256 = "13848c3b2bb8c20ae99390f14e3e7e2fbf2d007e25053a162e879af7f816bde4"
 EXECUTION_SCOPE = {
     "state": "APPROVED_EXACT_REFERENCE_CREATION_WITH_REVIEWED_CI_TRIGGERS",
     "target": NOOR,
