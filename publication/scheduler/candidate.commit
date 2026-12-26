@@ -1,0 +1,6 @@
+tree 1bf78610fd96dd98b7d0049d03ad4cd608ff3328
+parent 24fede74146c70f27fcec82155b619739f2bc30c
+author Codex <codex@users.noreply.github.com> 1798291100 +0300
+committer Codex <codex@users.noreply.github.com> 1798291100 +0300
+
+Back off scheduler projection retries during connection outages
