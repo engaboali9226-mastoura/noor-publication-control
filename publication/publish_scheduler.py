@@ -140,9 +140,9 @@ def clean_env():
     return env
 
 
-def run(args, cwd, env=None, data=None, check=True):
+def run(args, cwd, env=None, data=None, check=True, timeout=90):
     result = subprocess.run(args, cwd=cwd, env=env or clean_env(), input=data,
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=90)
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
     if check:
         require(result.returncode == 0, f"{Path(args[0]).name} {args[1]} failed ({result.returncode})")
     return result
@@ -416,38 +416,55 @@ def git_auth(root, token):
     return {**clean_env(), "GIT_ASKPASS": str(ask), "NOOR_GIT_TOKEN": token}
 
 
-def ledger_ref(repo):
-    git(repo, "fetch", "--quiet", "--no-tags", "origin", "refs/heads/main")
-    head = git(repo, "rev-parse", "FETCH_HEAD").decode().strip()
-    git(repo, "merge-base", "--is-ancestor", LEDGER_BASE, head)
-    commits = git(repo, "rev-list", "--reverse", f"{LEDGER_BASE}..{head}").decode().splitlines()
-    previous = LEDGER_BASE
+def ledger_ref(repo, *, base=LEDGER_BASE, paths=(RESERVATION, OUTCOME), call=git):
+    reservation_path, outcome_path = paths
+    call(repo, "fetch", "--quiet", "--no-tags", "origin", "refs/heads/main")
+    head = call(repo, "rev-parse", "FETCH_HEAD").decode().strip()
+    call(repo, "merge-base", "--is-ancestor", base, head)
+    commits = call(repo, "rev-list", "--reverse", f"{base}..{head}").decode().splitlines()
+    previous = base
     seen = set()
     for commit in commits:
-        require(git(repo, "rev-list", "--parents", "-n", "1", commit).decode().split()
+        require(call(repo, "rev-list", "--parents", "-n", "1", commit).decode().split()
                 == [commit, previous], "Ledger history is not linear")
-        changes = git(repo, "diff", "--no-renames", "--name-status", "-z", previous, commit).split(b"\0")[:-1]
+        changes = call(repo, "diff", "--no-renames", "--name-status", "-z", previous, commit).split(b"\0")[:-1]
         require(len(changes) == 2 and changes[0] == b"A", "Ledger history must be append-only")
         path = changes[1]
-        if path in (RESERVATION.encode(), OUTCOME.encode()):
-            require(path not in seen and (path != OUTCOME.encode() or RESERVATION.encode() in seen),
-                    "Unexpected event in the SCHEDULER ledger history")
+        if path in (reservation_path.encode(), outcome_path.encode()):
+            require(path not in seen and (path != outcome_path.encode() or reservation_path.encode() in seen),
+                    "Unexpected event in the scoped ledger history")
             seen.add(path)
         previous = commit
     return head
 
 
 def append_record(repo, path, record, env):
-    head = ledger_ref(repo)
-    require(path in (RESERVATION, OUTCOME), "Unexpected ledger path")
-    require(not path_exists(repo, head, path), f"Existing {path}; reconcile before any new attempt")
-    if path == RESERVATION:
-        require(not path_exists(repo, head, OUTCOME), "Existing outcome; reconcile before any new attempt")
+    return append_scoped_record(repo, path, record, env)
+
+
+def append_scoped_record(repo, path, record, env, *, base=LEDGER_BASE,
+                         paths=(RESERVATION, OUTCOME), call=git,
+                         expected_tip=None, reservation_content=None):
+    reservation_path, outcome_path = paths
+    head = ledger_ref(repo, base=base, paths=paths, call=call)
+    if expected_tip is not None:
+        require(head == expected_tip, "Ledger tip changed; do not retry")
+    require(path in paths, "Unexpected ledger path")
+
+    def exists(name):
+        return bool(call(repo, "ls-tree", "--full-tree", head, "--", name))
+
+    require(not exists(path), f"Existing {path}; reconcile before any new attempt")
+    if path == reservation_path:
+        require(not exists(outcome_path), "Existing outcome; reconcile before any new attempt")
     else:
-        reservation = git(repo, "log", "-1", "--format=%H", head, "--", RESERVATION).decode().strip()
+        reservation = call(repo, "log", "-1", "--format=%H", head, "--", reservation_path).decode().strip()
         require(reservation and reservation == record.get("reservation_commit")
-                and path_exists(repo, head, RESERVATION), "Outcome must follow its exact reservation")
-    git(repo, "checkout", "--quiet", "--detach", head)
+                and exists(reservation_path), "Outcome must follow its exact reservation")
+        if reservation_content is not None:
+            require(call(repo, "show", f"{head}:{reservation_path}") == reservation_content,
+                    "Original reservation bytes differ")
+    call(repo, "checkout", "--quiet", "--detach", head)
     dest = repo / path
     dest.parent.mkdir(parents=True, exist_ok=True)
     require(dest.resolve().is_relative_to(repo.resolve()) and not dest.exists(),
@@ -455,19 +472,23 @@ def append_record(repo, path, record, env):
     content = canonical(record) + b"\n"
     with dest.open("xb") as output:
         output.write(content)
-    git(repo, "add", "--", path)
-    git(repo, "commit", "--quiet", "-m", f"Record {path}")
-    new = git(repo, "rev-parse", "HEAD").decode().strip()
-    require(git(repo, "diff", "--name-status", head, new).decode().strip() == f"A\t{path}",
+    call(repo, "add", "--", path)
+    call(repo, "commit", "--quiet", "-m", f"Record {path}")
+    new = call(repo, "rev-parse", "HEAD").decode().strip()
+    require(call(repo, "diff", "--name-status", head, new).decode().strip() == f"A\t{path}",
             "Ledger write must add only the intended record")
-    git(repo, "push", "--porcelain", "origin", f"{new}:refs/heads/main", env=env)
-    readback = ledger_ref(repo)
-    require(git(repo, "merge-base", new, readback).decode().strip() == new
-            and git(repo, "show", f"{readback}:{path}") == content,
+    call(repo, "push", "--porcelain", "origin", f"{new}:refs/heads/main", env=env)
+    readback = ledger_ref(repo, base=base, paths=paths, call=call)
+    require(call(repo, "merge-base", new, readback).decode().strip() == new
+            and call(repo, "show", f"{readback}:{path}") == content,
             "Reservation readback uncertain; stop without retry")
+    if expected_tip is not None:
+        require(readback == new, "G1 readback tip changed; do not retry")
+    if reservation_content is not None:
+        require(call(repo, "show", f"{readback}:{reservation_path}") == reservation_content,
+                "Original reservation bytes changed")
     print(f"Ledger {path} persisted at {new}", flush=True)
     return new
-
 
 def observation(cwd):
     try:

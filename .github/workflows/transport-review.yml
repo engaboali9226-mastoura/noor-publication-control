@@ -1,0 +1,123 @@
+name: Synthetic transport review
+on:
+  workflow_dispatch:
+    inputs:
+      reviewed_sha:
+        required: true
+        type: string
+permissions:
+  contents: read
+  actions: read
+  checks: read
+concurrency:
+  group: noor-transport-review
+  cancel-in-progress: false
+jobs:
+  writer:
+    name: G1 ledger writer
+    if: github.ref == 'refs/heads/main' && github.sha == inputs.reviewed_sha && github.run_attempt == 1 && github.actor_id == '292347489' && github.repository_id == '1489897682'
+    environment: noor-publication
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    env:
+      ROLE: writer
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /publication/g1_bridge.mjs
+            /publication/transport_review.mjs
+      - run: node publication/transport_review.mjs announce
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: node publication/transport_review.mjs bind
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: node publication/transport_review.mjs send
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: g1-bridge-${{ github.run_id }}-0
+          path: frame
+          retention-days: 1
+          if-no-files-found: error
+      - run: node publication/transport_review.mjs receive
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: node publication/transport_review.mjs send
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: g1-bridge-${{ github.run_id }}-2
+          path: frame
+          retention-days: 1
+          if-no-files-found: error
+      - run: node publication/transport_review.mjs receive
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: node publication/transport_review.mjs send
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: g1-bridge-${{ github.run_id }}-4
+          path: frame
+          retention-days: 1
+          if-no-files-found: error
+      - if: always()
+        run: rm -f "$RUNNER_TEMP/transport.json" "$RUNNER_TEMP/signal.zip" frame
+  verifier:
+    name: G1 synthetic verifier
+    if: github.ref == 'refs/heads/main' && github.sha == inputs.reviewed_sha && github.run_attempt == 1 && github.actor_id == '292347489' && github.repository_id == '1489897682'
+    environment: noor-g1-execution
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    env:
+      ROLE: verifier
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /publication/g1_bridge.mjs
+            /publication/transport_review.mjs
+      - run: node publication/transport_review.mjs announce
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: node publication/transport_review.mjs bind
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: node publication/transport_review.mjs receive
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: node publication/transport_review.mjs send
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: g1-bridge-${{ github.run_id }}-1
+          path: frame
+          retention-days: 1
+          if-no-files-found: error
+      - run: node publication/transport_review.mjs receive
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: node publication/transport_review.mjs send
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: g1-bridge-${{ github.run_id }}-3
+          path: frame
+          retention-days: 1
+          if-no-files-found: error
+      - run: node publication/transport_review.mjs receive
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - if: always()
+        run: rm -f "$RUNNER_TEMP/transport.json" "$RUNNER_TEMP/signal.zip" frame
