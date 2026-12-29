@@ -44,13 +44,21 @@ export function jobKeyAnnouncement(scope, role, key) {
   return canonical(keyContext(scope, role, key));
 }
 
+export function requireDispatcher(run) {
+  require(run.workflow_id === 473236116 && run.path === '.github/workflows/transport-review.yml'
+    && run.event === 'workflow_dispatch' && run.run_attempt === 1);
+  for (const actor of [run.actor, run.triggering_actor]) {
+    require(actor?.id === 366986751 && actor.login === 'noor-workflow-dispatcher[bot]' && actor.type === 'Bot');
+  }
+}
+
 export function peerJobKey(scope, role, run, jobs, response) {
   require(Array.isArray(jobs) && jobs.length === 2
     && Object.values(ROLES).every(name => jobs.filter(job => job.name === name).length === 1));
+  requireDispatcher(run);
   require(run.id === scope.run && run.workflow_id === scope.workflow && run.run_attempt === 1
     && run.head_sha === scope.sha && run.head_branch === 'main'
-    && run.repository?.id === scope.repository && run.head_repository?.id === scope.repository
-    && run.event === 'workflow_dispatch' && run.actor?.id === 292347489);
+    && run.repository?.id === scope.repository && run.head_repository?.id === scope.repository);
   const job = jobs.find(item => item.name === ROLES[role]);
   const checkUrl = 'https://api.github.com/repos/engaboali9226-mastoura/noor-publication-control/check-runs/';
   require(job && positive(job.id) && job.run_id === scope.run && job.head_sha === scope.sha

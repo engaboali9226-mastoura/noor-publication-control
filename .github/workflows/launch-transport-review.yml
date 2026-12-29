@@ -1,0 +1,74 @@
+name: Launch synthetic transport review
+run-name: Launch transport ${{ inputs.reviewed_sha }}
+on:
+  workflow_dispatch:
+    inputs:
+      reviewed_sha:
+        required: true
+        type: string
+permissions:
+  actions: read
+concurrency:
+  group: noor-transport-launch
+  cancel-in-progress: false
+jobs:
+  launch:
+    if: >-
+      github.repository_id == '1489897682' && github.ref == 'refs/heads/main' &&
+      github.sha == inputs.reviewed_sha && github.run_attempt == 1 &&
+      github.actor_id == '292347489' && github.actor == 'engaboali9226-mastoura' &&
+      github.triggering_actor == github.actor
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    environment: dispatcher-bootstrap
+    steps:
+      - name: Require unused transport workflow before issuance
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api repos/engaboali9226-mastoura/noor-publication-control/actions/workflows/473236116/runs |
+            jq -e '.total_count == 0 and .workflow_runs == []'
+      - name: Issue dispatcher token for control only
+        id: dispatcher
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+        with:
+          client-id: Iv23li0EBIvBw69S8lgW
+          private-key: ${{ secrets.DISPATCHER_APP_PRIVATE_KEY }}
+          owner: engaboali9226-mastoura
+          repositories: noor-publication-control
+          permission-actions: write
+      - name: Request only the reviewed synthetic pair
+        env:
+          DISPATCH_TOKEN: ${{ steps.dispatcher.outputs.token }}
+          INSTALLATION: ${{ steps.dispatcher.outputs.installation-id }}
+        run: |
+          set -euo pipefail
+          test "$INSTALLATION" = 190881302
+          body=$(jq -cn --arg sha "$GITHUB_SHA" --arg launcher "$GITHUB_RUN_ID" \
+            '{ref:"main",inputs:{reviewed_sha:$sha,launcher:$launcher}}')
+          [[ "$GITHUB_RUN_ID" =~ ^[1-9][0-9]{0,19}$ && "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          target=$(curl --disable --silent --max-time 30 --write-out '\n%{http_code}' \
+            -H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2026-03-10' \
+            -X POST -H "Authorization: Bearer $DISPATCH_TOKEN" -H 'Content-Type: application/json' \
+            --data "$body" https://api.github.com/repos/engaboali9226-mastoura/noor-publication-control/actions/workflows/473236116/dispatches |
+            python3 -c '
+          import json, sys
+          def unique(pairs):
+              if len(dict(pairs)) != len(pairs):
+                  sys.exit("Ambiguous dispatch response")
+              return dict(pairs)
+          body, _, status = sys.stdin.buffer.read().rpartition(b"\n")
+          if status != b"200" or not body:
+              sys.exit("Missing or unsuccessful dispatch response")
+          try:
+              result = json.loads(body.decode("utf-8"), object_pairs_hook=unique)
+          except (ValueError, RecursionError):
+              sys.exit("Invalid dispatch response")
+          run_id = result.get("workflow_run_id") if isinstance(result, dict) else None
+          if type(run_id) is not int or not 0 < run_id < 2**63:
+              sys.exit("Invalid target run ID")
+          print(run_id)
+          ')
+          test "$target" != "$GITHUB_RUN_ID"
+          printf 'launcher=%s target=%s reviewed_sha=%s\n' "$GITHUB_RUN_ID" "$target" "$GITHUB_SHA"
