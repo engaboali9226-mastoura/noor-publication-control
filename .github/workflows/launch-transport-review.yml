@@ -47,6 +47,28 @@ jobs:
           test "$INSTALLATION" = 190881302
           body=$(jq -cn --arg sha "$GITHUB_SHA" --arg launcher "$GITHUB_RUN_ID" \
             '{ref:"main",inputs:{reviewed_sha:$sha,launcher:$launcher}}')
-          curl --fail --silent --show-error --max-time 30 --output /dev/null \
+          [[ "$GITHUB_RUN_ID" =~ ^[1-9][0-9]{0,19}$ && "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          target=$(curl --disable --silent --max-time 30 --write-out '\n%{http_code}' \
+            -H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2026-03-10' \
             -X POST -H "Authorization: Bearer $DISPATCH_TOKEN" -H 'Content-Type: application/json' \
-            --data "$body" https://api.github.com/repos/engaboali9226-mastoura/noor-publication-control/actions/workflows/473236116/dispatches
+            --data "$body" https://api.github.com/repos/engaboali9226-mastoura/noor-publication-control/actions/workflows/473236116/dispatches |
+            python3 -c '
+          import json, sys
+          def unique(pairs):
+              if len(dict(pairs)) != len(pairs):
+                  sys.exit("Ambiguous dispatch response")
+              return dict(pairs)
+          body, _, status = sys.stdin.buffer.read().rpartition(b"\n")
+          if status != b"200" or not body:
+              sys.exit("Missing or unsuccessful dispatch response")
+          try:
+              result = json.loads(body.decode("utf-8"), object_pairs_hook=unique)
+          except (ValueError, RecursionError):
+              sys.exit("Invalid dispatch response")
+          run_id = result.get("workflow_run_id") if isinstance(result, dict) else None
+          if type(run_id) is not int or not 0 < run_id < 2**63:
+              sys.exit("Invalid target run ID")
+          print(run_id)
+          ')
+          test "$target" != "$GITHUB_RUN_ID"
+          printf 'launcher=%s target=%s reviewed_sha=%s\n' "$GITHUB_RUN_ID" "$target" "$GITHUB_SHA"
