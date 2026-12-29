@@ -5,6 +5,9 @@ on:
       reviewed_sha:
         required: true
         type: string
+      launcher:
+        required: true
+        type: string
 permissions:
   contents: read
   actions: read
@@ -15,11 +18,12 @@ concurrency:
 jobs:
   writer:
     name: G1 ledger writer
-    if: github.ref == 'refs/heads/main' && github.sha == inputs.reviewed_sha && github.run_attempt == 1 && github.actor_id == '292347489' && github.repository_id == '1489897682'
+    if: github.ref == 'refs/heads/main' && github.sha == inputs.reviewed_sha && github.run_attempt == 1 && github.actor_id == '366986751' && github.actor == 'noor-workflow-dispatcher[bot]' && github.triggering_actor == github.actor && github.repository_id == '1489897682'
     environment: noor-publication
     runs-on: ubuntu-24.04
     timeout-minutes: 6
     env:
+      LAUNCHER: ${{ inputs.launcher }}
       ROLE: writer
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -72,11 +76,12 @@ jobs:
         run: rm -f "$RUNNER_TEMP/transport.json" "$RUNNER_TEMP/signal.zip" frame
   verifier:
     name: G1 synthetic verifier
-    if: github.ref == 'refs/heads/main' && github.sha == inputs.reviewed_sha && github.run_attempt == 1 && github.actor_id == '292347489' && github.repository_id == '1489897682'
+    if: github.ref == 'refs/heads/main' && github.sha == inputs.reviewed_sha && github.run_attempt == 1 && github.actor_id == '366986751' && github.actor == 'noor-workflow-dispatcher[bot]' && github.triggering_actor == github.actor && github.repository_id == '1489897682'
     environment: noor-g1-execution
     runs-on: ubuntu-24.04
     timeout-minutes: 6
     env:
+      LAUNCHER: ${{ inputs.launcher }}
       ROLE: verifier
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683

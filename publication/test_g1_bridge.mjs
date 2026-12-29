@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { Bridge, checkedArtifact, jobKeyAnnouncement, makeJobKey, peerJobKey } from './g1_bridge.mjs';
 
-const scope = { repository: 1489897682, workflow: 473134915, sha: 'a'.repeat(40),
+const scope = { repository: 1489897682, workflow: 473236116, sha: 'a'.repeat(40),
   run: 123, attempt: 1, nonce: 'b'.repeat(64) };
 
 function pair() {
@@ -79,20 +79,38 @@ test('wrong producer key, expired envelope, edits and replay are terminal', () =
   }
 });
 
-test('provider job, run, check suite and unique annotation are all bound', () => {
+function providerFixture() {
+  const bot = { id: 366986751, login: 'noor-workflow-dispatcher[bot]', type: 'Bot' };
   const { publicKey } = makeJobKey();
   const check = 'https://api.github.com/repos/engaboali9226-mastoura/noor-publication-control/check-runs/18';
-  const run = { id: 123, workflow_id: 473134915, run_attempt: 1, head_sha: scope.sha,
+  const run = { id: 123, workflow_id: 473236116, run_attempt: 1, head_sha: scope.sha,
     head_branch: 'main', repository: { id: scope.repository }, head_repository: { id: scope.repository },
-    event: 'workflow_dispatch', actor: { id: 292347489 }, check_suite_id: 50 };
+    event: 'workflow_dispatch', path: '.github/workflows/transport-review.yml',
+    actor: bot, triggering_actor: bot, check_suite_id: 50 };
   const jobs = [{ name: 'G1 synthetic verifier' }, { id: 19, name: 'G1 ledger writer',
     run_id: 123, head_sha: scope.sha, check_run_url: check }];
   const annotation = { title: 'NOOR-G1-BRIDGE-V1', message: jobKeyAnnouncement(scope, 'writer', publicKey) };
   const response = { url: check, checkRun: { id: 18, name: 'G1 ledger writer', app: { slug: 'github-actions' },
     head_sha: scope.sha, check_suite: { id: 50 } }, annotations: [annotation], complete: true };
+  return { run, jobs, response, publicKey, check, annotation, bot };
+}
+
+test('synthetic dispatcher provenance', () => {
+  const { run, jobs, response, publicKey, bot } = providerFixture();
   assert.equal(peerJobKey(scope, 'writer', run, jobs, response), publicKey);
-  assert.throws(() => peerJobKey(scope, 'writer', run, jobs, { ...response, url: check + '0' }));
+  for (const change of [
+    { actor: { ...bot, id: 292347489 } }, { triggering_actor: { ...bot, id: 292347489 } },
+    { actor: { ...bot, login: 'other[bot]' } }, { triggering_actor: null },
+    { workflow_id: 473134915 }, { path: '.github/workflows/dispatcher-identity.yml' },
+    { run_attempt: 2 }, { head_sha: 'f'.repeat(40) }, { head_branch: 'other' },
+  ]) assert.throws(() => peerJobKey(scope, 'writer', { ...run, ...change }, jobs, response));
+});
+
+test('provider job, run, check suite and unique annotation are all bound', () => {
+  const { run, jobs, response, publicKey, check, annotation } = providerFixture();
+  assert.equal(peerJobKey(scope, 'writer', run, jobs, response), publicKey);
   assert.throws(() => peerJobKey(scope, 'writer', { ...run, run_attempt: 2 }, jobs, response));
+  assert.throws(() => peerJobKey(scope, 'writer', run, jobs, { ...response, url: check + '0' }));
   assert.throws(() => peerJobKey(scope, 'writer', run, jobs, { ...response, annotations: [annotation, annotation] }));
 });
 

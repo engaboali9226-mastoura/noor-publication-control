@@ -1,0 +1,52 @@
+name: Launch synthetic transport review
+run-name: Launch transport ${{ inputs.reviewed_sha }}
+on:
+  workflow_dispatch:
+    inputs:
+      reviewed_sha:
+        required: true
+        type: string
+permissions:
+  actions: read
+concurrency:
+  group: noor-transport-launch
+  cancel-in-progress: false
+jobs:
+  launch:
+    if: >-
+      github.repository_id == '1489897682' && github.ref == 'refs/heads/main' &&
+      github.sha == inputs.reviewed_sha && github.run_attempt == 1 &&
+      github.actor_id == '292347489' && github.actor == 'engaboali9226-mastoura' &&
+      github.triggering_actor == github.actor
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    environment: dispatcher-bootstrap
+    steps:
+      - name: Require unused transport workflow before issuance
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api repos/engaboali9226-mastoura/noor-publication-control/actions/workflows/473236116/runs |
+            jq -e '.total_count == 0 and .workflow_runs == []'
+      - name: Issue dispatcher token for control only
+        id: dispatcher
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+        with:
+          client-id: Iv23li0EBIvBw69S8lgW
+          private-key: ${{ secrets.DISPATCHER_APP_PRIVATE_KEY }}
+          owner: engaboali9226-mastoura
+          repositories: noor-publication-control
+          permission-actions: write
+      - name: Request only the reviewed synthetic pair
+        env:
+          DISPATCH_TOKEN: ${{ steps.dispatcher.outputs.token }}
+          INSTALLATION: ${{ steps.dispatcher.outputs.installation-id }}
+        run: |
+          set -euo pipefail
+          test "$INSTALLATION" = 190881302
+          body=$(jq -cn --arg sha "$GITHUB_SHA" --arg launcher "$GITHUB_RUN_ID" \
+            '{ref:"main",inputs:{reviewed_sha:$sha,launcher:$launcher}}')
+          curl --fail --silent --show-error --max-time 30 --output /dev/null \
+            -X POST -H "Authorization: Bearer $DISPATCH_TOKEN" -H 'Content-Type: application/json' \
+            --data "$body" https://api.github.com/repos/engaboali9226-mastoura/noor-publication-control/actions/workflows/473236116/dispatches

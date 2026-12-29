@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash, createPrivateKey } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
-import { Bridge, checkedArtifact, jobKeyAnnouncement, makeJobKey, peerJobKey } from './g1_bridge.mjs';
+import { Bridge, checkedArtifact, jobKeyAnnouncement, makeJobKey, peerJobKey, requireDispatcher } from './g1_bridge.mjs';
 
 const env = process.env;
 const role = env.ROLE;
@@ -29,9 +29,30 @@ const expires = start + 300;
 const scope = { repository: run.repository.id, workflow: run.workflow_id, sha: env.GITHUB_SHA,
   run: runId, attempt: Number(env.GITHUB_RUN_ATTEMPT),
   nonce: createHash('sha256').update(runId + ':' + env.GITHUB_SHA).digest('hex') };
-assert.equal(run.path, '.github/workflows/transport-review.yml');
-assert.equal(run.actor.id, 292347489);
-assert.equal(run.run_attempt, 1);
+requireDispatcher(run);
+assert.equal(scope.repository, 1489897682);
+assert.equal(run.id, runId);
+assert.match(env.LAUNCHER, /^[1-9][0-9]{0,15}$/);
+const launcher = await get(root + '/actions/runs/' + env.LAUNCHER);
+assert.equal(String(launcher.id), env.LAUNCHER);
+assert.equal(launcher.path, '.github/workflows/launch-transport-review.yml');
+const source = await get(root + '/actions/workflows/launch-transport-review.yml');
+assert.equal(launcher.workflow_id, source.id);
+assert.equal(source.path, launcher.path);
+assert.equal(source.state, 'active');
+assert.equal(launcher.event, 'workflow_dispatch');
+assert.equal(launcher.run_attempt, 1);
+assert.equal(launcher.head_branch, 'main');
+assert.equal(launcher.head_sha, scope.sha);
+assert.equal(launcher.display_title, 'Launch transport ' + scope.sha);
+assert.ok(launcher.status === 'in_progress' || launcher.conclusion === 'success');
+assert.equal(launcher.repository.id, scope.repository);
+assert.equal(launcher.head_repository.id, scope.repository);
+assert.ok(Date.parse(launcher.created_at) <= Date.parse(run.created_at));
+for (const owner of [launcher.actor, launcher.triggering_actor]) {
+  assert.equal(owner.id, 292347489);
+  assert.equal(owner.login, 'engaboali9226-mastoura');
+}
 assert.equal(run.head_sha, scope.sha);
 assert.equal(run.head_branch, 'main');
 assert.ok(now() < expires);
