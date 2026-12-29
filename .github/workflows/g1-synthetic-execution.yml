@@ -1,0 +1,53 @@
+name: G1 synthetic original attempt
+on:
+  workflow_dispatch:
+    inputs:
+      owner_grant:
+        description: Private issue owner execution grant comment ID
+        required: true
+        type: string
+      binding:
+        description: SHA-256 of the exact canonical private execution grant
+        required: true
+        type: string
+permissions: {}
+concurrency:
+  group: g1-original-5bf8509718c33d5a7de694471fb34961d16cba2124caf735f28c6e0ee3d10f17
+  cancel-in-progress: false
+jobs:
+  execute:
+    if: github.repository_id == '1489897682' && github.ref == 'refs/heads/main' && github.ref_protected && github.workflow_sha == github.sha && github.run_attempt == '1' && github.actor_id == '292347489' && github.triggering_actor == github.actor
+    environment: noor-g1-execution
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Check protected control checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          path: control
+          persist-credentials: false
+      - name: Check reviewed private source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: engaboali9226-mastoura/noor-g1-lab-recovery
+          ref: 8ab42df41c0902ceb9176599e52ef6f2e833cf17
+          path: private-source
+          token: ${{ secrets.NOOR_G1_PRIVATE_RELAY_TOKEN }}
+          persist-credentials: false
+      - name: Execute authorized synthetic attempt
+        working-directory: private-source
+        env:
+          NOOR_G1_PRIVATE_RELAY_TOKEN: ${{ secrets.NOOR_G1_PRIVATE_RELAY_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          G1_GRANT: ${{ inputs.owner_grant }}
+          G1_BINDING: ${{ inputs.binding }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$(git rev-parse HEAD)" = 8ab42df41c0902ceb9176599e52ef6f2e833cf17
+          test "$(git rev-parse 'HEAD^{tree}')" = f1d8c147ea47232e90799d0f6f4f048c22a555e0
+          export G1_CONTROL_CHECKOUT="$GITHUB_WORKSPACE/control"
+          exec python3 -B successor_runner.py
